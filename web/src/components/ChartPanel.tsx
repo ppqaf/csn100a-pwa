@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dispose, init, type Chart, type KLineData, type PeriodType } from 'klinecharts';
-import { Compass, Magnet, Trash2 } from 'lucide-react';
+import { Compass, Magnet, RotateCw, Trash2, X } from 'lucide-react';
 import type {
   EnePresetKey,
   FibSwing,
@@ -11,11 +11,14 @@ import type {
   SubIndicatorKey,
   ThemeMode,
   TrackKey,
+  TrackStats,
 } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 import { registerCsnIndicators } from '../utils/klineIndicators';
 
 interface ChartPanelProps {
+  indexName: string;
+  activeStats: TrackStats;
   bars: OHLCBar[];
   intraday5m: Intraday5mPoint[];
   prevClose: number;
@@ -39,6 +42,28 @@ const SUB_TABS: { key: SubIndicatorKey; label: string }[] = [
   { key: 'VOL', label: '成交额(亿)' },
   { key: 'ENE_DEV', label: 'ENE偏离%' },
 ];
+
+/** Crisp Eastmoney/Tonghuashun style 『』 four-corner bracket fullscreen icon */
+function CornerBracketIcon({ exit = false }: { exit?: boolean }) {
+  if (exit) {
+    return (
+      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path d="M6.5 2.5V6.5H2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M11.5 2.5V6.5H15.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M6.5 15.5V11.5H2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M11.5 15.5V11.5H15.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path d="M2.5 6.5V3.5C2.5 2.95 2.95 2.5 3.5 2.5H6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M11.5 2.5H14.5C15.05 2.5 15.5 2.95 15.5 3.5V6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.5 11.5V14.5C2.5 15.05 2.95 15.5 3.5 15.5H6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M11.5 15.5H14.5C15.05 15.5 15.5 15.05 15.5 14.5V11.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 function dateStrToTs(d: string): number {
   const [y, m, day] = d.split('-').map(Number);
@@ -133,14 +158,149 @@ function buildChartStyles(theme: ThemeMode) {
   };
 }
 
+/**
+ * Remaps viewport pointer/touch coordinates into KLineChart's internal unrotated coordinate space
+ * when the fullscreen panel is CSS-rotated 90deg clockwise on a portrait-locked iPhone.
+ */
+function useRotatedPointerBridge(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  active: boolean
+) {
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!active || !root) return;
+
+    const mapPoint = (el: HTMLElement, vx: number, vy: number) => {
+      const box = el.getBoundingClientRect();
+      // For 90deg clockwise rotation:
+      // localX = vy - box.top, localY = box.right - vx
+      // KLineChart computes x = clientX - box.left, y = clientY - box.top
+      return {
+        clientX: box.left + (vy - box.top),
+        clientY: box.top + (box.right - vx),
+      };
+    };
+
+    const handleMouse = (e: MouseEvent) => {
+      if ((e as MouseEvent & { __csnMapped?: boolean }).__csnMapped) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || !root.contains(target)) return;
+      e.stopImmediatePropagation();
+      const mapped = mapPoint(target, e.clientX, e.clientY);
+      const synthetic = new MouseEvent(e.type, {
+        bubbles: e.bubbles,
+        cancelable: e.cancelable,
+        view: e.view,
+        detail: e.detail,
+        screenX: e.screenX,
+        screenY: e.screenY,
+        clientX: mapped.clientX,
+        clientY: mapped.clientY,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        metaKey: e.metaKey,
+        button: e.button,
+        buttons: e.buttons,
+      });
+      (synthetic as MouseEvent & { __csnMapped?: boolean }).__csnMapped = true;
+      target.dispatchEvent(synthetic);
+    };
+
+    const handleTouch = (e: TouchEvent) => {
+      if ((e as TouchEvent & { __csnMapped?: boolean }).__csnMapped) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || !root.contains(target)) return;
+      if (typeof Touch === 'undefined') return;
+      e.stopImmediatePropagation();
+      if (e.cancelable && e.type === 'touchmove') {
+        e.preventDefault();
+      }
+
+      const cloneTouchList = (list: TouchList): Touch[] => {
+        const out: Touch[] = [];
+        for (let i = 0; i < list.length; i += 1) {
+          const t = list[i];
+          const mapped = mapPoint(target, t.clientX, t.clientY);
+          out.push(
+            new Touch({
+              identifier: t.identifier,
+              target: t.target,
+              clientX: mapped.clientX,
+              clientY: mapped.clientY,
+              pageX: mapped.clientX,
+              pageY: mapped.clientY,
+              screenX: t.screenX,
+              screenY: t.screenY,
+              radiusX: t.radiusX,
+              radiusY: t.radiusY,
+              rotationAngle: t.rotationAngle,
+              force: t.force,
+            })
+          );
+        }
+        return out;
+      };
+
+      try {
+        const synthetic = new TouchEvent(e.type, {
+          bubbles: e.bubbles,
+          cancelable: e.cancelable,
+          touches: cloneTouchList(e.touches),
+          targetTouches: cloneTouchList(e.targetTouches),
+          changedTouches: cloneTouchList(e.changedTouches),
+        });
+        (synthetic as TouchEvent & { __csnMapped?: boolean }).__csnMapped = true;
+        target.dispatchEvent(synthetic);
+      } catch {
+        // Fallback if browser restricts TouchEvent constructor
+      }
+    };
+
+    const mouseEvents: Array<keyof HTMLElementEventMap> = [
+      'mousedown',
+      'mousemove',
+      'mouseup',
+      'click',
+      'dblclick',
+    ];
+    const touchEvents: Array<keyof HTMLElementEventMap> = [
+      'touchstart',
+      'touchmove',
+      'touchend',
+      'touchcancel',
+    ];
+
+    mouseEvents.forEach((ev) => root.addEventListener(ev, handleMouse as EventListener, { capture: true }));
+    touchEvents.forEach((ev) =>
+      root.addEventListener(ev, handleTouch as EventListener, { capture: true, passive: false })
+    );
+
+    return () => {
+      mouseEvents.forEach((ev) =>
+        root.removeEventListener(ev, handleMouse as EventListener, { capture: true })
+      );
+      touchEvents.forEach((ev) =>
+        root.removeEventListener(ev, handleTouch as EventListener, { capture: true })
+      );
+    };
+  }, [containerRef, active]);
+}
+
 function IntradayReplayView({
   points,
   prevClose,
   track,
+  isFullscreen,
+  isRotated90,
+  onToggleFullscreen,
 }: {
   points: Intraday5mPoint[];
   prevClose: number;
   track: TrackKey;
+  isFullscreen: boolean;
+  isRotated90: boolean;
+  onToggleFullscreen: () => void;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -169,7 +329,8 @@ function IntradayReplayView({
 
   const minVal = Math.min(...values, prevClose);
   const maxVal = Math.max(...values, prevClose);
-  const halfRange = Math.max(Math.abs(maxVal - prevClose), Math.abs(prevClose - minVal), prevClose * 0.004) * 1.15;
+  const halfRange =
+    Math.max(Math.abs(maxVal - prevClose), Math.abs(prevClose - minVal), prevClose * 0.004) * 1.15;
   const yTop = prevClose + halfRange;
   const yBot = prevClose - halfRange;
 
@@ -189,8 +350,18 @@ function IntradayReplayView({
   const activeVal = values[activeIdx];
   const activeChgPct = prevClose > 0 ? ((activeVal - prevClose) / prevClose) * 100 : 0;
 
+  const updatePointer = (svg: SVGSVGElement, clientX: number, clientY: number) => {
+    const rect = svg.getBoundingClientRect();
+    const frac = isRotated90
+      ? (clientY - rect.top) / Math.max(rect.height, 1)
+      : (clientX - rect.left) / Math.max(rect.width, 1);
+    const relX = frac * w;
+    const idx = Math.round(((relX - padL) / plotW) * (points.length - 1));
+    setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
+  };
+
   return (
-    <div className="intraday-wrap" id="intraday-replay-view">
+    <div className={`intraday-wrap ${isFullscreen ? 'is-fullscreen' : ''}`} id="intraday-replay-view">
       <div className="intraday-meta">
         <span>
           {activePt.trade_date} <strong>{activePt.bar_time}</strong>（100只成分股5分钟同步截面合成）
@@ -200,91 +371,110 @@ function IntradayReplayView({
         </span>
       </div>
 
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        className="intraday-svg"
-        onMouseLeave={() => setHoverIdx(null)}
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = ((e.clientX - rect.left) / rect.width) * w;
-          const idx = Math.round(((relX - padL) / plotW) * (points.length - 1));
-          setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
-        }}
-      >
-        <defs>
-          <linearGradient id="intradayFill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor={isUp ? '#EF4444' : '#10B981'} stopOpacity="0.24" />
-            <stop offset="100%" stopColor={isUp ? '#EF4444' : '#10B981'} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
+      <div className="intraday-svg-box">
+        <svg
+          viewBox={`0 0 ${w} ${h}`}
+          className="intraday-svg"
+          preserveAspectRatio={isFullscreen ? 'none' : 'xMidYMid meet'}
+          onMouseLeave={() => setHoverIdx(null)}
+          onMouseMove={(e) => updatePointer(e.currentTarget, e.clientX, e.clientY)}
+          onTouchMove={(e) => {
+            if (e.touches[0]) {
+              updatePointer(e.currentTarget, e.touches[0].clientX, e.touches[0].clientY);
+            }
+          }}
+        >
+          <defs>
+            <linearGradient id="intradayFill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={isUp ? '#EF4444' : '#10B981'} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={isUp ? '#EF4444' : '#10B981'} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
 
-        {/* Horizontal grid lines: +max, prevClose, -max */}
-        {[yTop, prevClose, yBot].map((val, idx) => {
-          const y = toY(val);
-          const pct = ((val - prevClose) / prevClose) * 100;
-          return (
-            <g key={idx}>
-              <line
-                x1={padL}
-                x2={w - padR}
-                y1={y}
-                y2={y}
-                stroke={idx === 1 ? 'var(--border-strong)' : 'var(--border-subtle)'}
-                strokeDasharray={idx === 1 ? '4 4' : '2 3'}
-              />
-              <text
-                x={padL - 6}
-                y={y + 4}
-                textAnchor="end"
-                fontSize="10"
-                fill={idx === 0 ? 'var(--up)' : idx === 2 ? 'var(--down)' : 'var(--text-muted)'}
-              >
-                {fmtNum(val, 1)}
+          {[yTop, prevClose, yBot].map((val, idx) => {
+            const y = toY(val);
+            const pct = ((val - prevClose) / prevClose) * 100;
+            return (
+              <g key={idx}>
+                <line
+                  x1={padL}
+                  x2={w - padR}
+                  y1={y}
+                  y2={y}
+                  stroke={idx === 1 ? 'var(--border-strong)' : 'var(--border-subtle)'}
+                  strokeDasharray={idx === 1 ? '4 4' : '2 3'}
+                />
+                <text
+                  x={padL - 6}
+                  y={y + 4}
+                  textAnchor="end"
+                  fontSize="10"
+                  fill={idx === 0 ? 'var(--up)' : idx === 2 ? 'var(--down)' : 'var(--text-muted)'}
+                >
+                  {fmtNum(val, 1)}
+                </text>
+                <text
+                  x={w - padR - 2}
+                  y={y - 4}
+                  textAnchor="end"
+                  fontSize="10"
+                  fill={idx === 0 ? 'var(--up)' : idx === 2 ? 'var(--down)' : 'var(--text-muted)'}
+                >
+                  {idx === 1 ? '昨收 0.00%' : fmtSigned(pct, 2, '%')}
+                </text>
+              </g>
+            );
+          })}
+
+          <path d={areaPath} fill="url(#intradayFill)" />
+          <polyline fill="none" stroke={lineColor} strokeWidth="2.2" points={polyline} />
+
+          <line
+            x1={toX(activeIdx)}
+            x2={toX(activeIdx)}
+            y1={padT}
+            y2={padT + plotH}
+            stroke="var(--accent)"
+            strokeDasharray="3 3"
+            opacity="0.7"
+          />
+          <circle
+            cx={toX(activeIdx)}
+            cy={toY(activeVal)}
+            r="4"
+            fill={lineColor}
+            stroke="var(--bg-surface)"
+            strokeWidth="1.5"
+          />
+
+          {['09:30', '10:30', '11:30/13:00', '14:00', '15:00'].map((lbl, idx) => {
+            const x = padL + (idx / 4) * plotW;
+            return (
+              <text key={lbl} x={x} y={h - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+                {lbl}
               </text>
-              <text
-                x={w - padR - 2}
-                y={y - 4}
-                textAnchor="end"
-                fontSize="10"
-                fill={idx === 0 ? 'var(--up)' : idx === 2 ? 'var(--down)' : 'var(--text-muted)'}
-              >
-                {idx === 1 ? '昨收 0.00%' : fmtSigned(pct, 2, '%')}
-              </text>
-            </g>
-          );
-        })}
+            );
+          })}
+        </svg>
 
-        {/* Area & Line */}
-        <path d={areaPath} fill="url(#intradayFill)" />
-        <polyline fill="none" stroke={lineColor} strokeWidth="2.2" points={polyline} />
-
-        {/* Active crosshair marker */}
-        <line
-          x1={toX(activeIdx)}
-          x2={toX(activeIdx)}
-          y1={padT}
-          y2={padT + plotH}
-          stroke="var(--accent)"
-          strokeDasharray="3 3"
-          opacity="0.7"
-        />
-        <circle cx={toX(activeIdx)} cy={toY(activeVal)} r="4" fill={lineColor} stroke="var(--bg-surface)" strokeWidth="1.5" />
-
-        {/* X Axis labels */}
-        {['09:30', '10:30', '11:30/13:00', '14:00', '15:00'].map((lbl, idx) => {
-          const x = padL + (idx / 4) * plotW;
-          return (
-            <text key={lbl} x={x} y={h - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
-              {lbl}
-            </text>
-          );
-        })}
-      </svg>
+        <button
+          type="button"
+          id={isFullscreen ? 'btn-chart-exit-fullscreen' : 'btn-chart-fullscreen'}
+          className="chart-fullscreen-btn is-intraday"
+          onClick={onToggleFullscreen}
+          aria-label={isFullscreen ? '退出横屏全屏' : '横屏全屏查看走势'}
+          title={isFullscreen ? '退出横屏全屏' : '横屏全屏查看走势'}
+        >
+          <CornerBracketIcon exit={isFullscreen} />
+        </button>
+      </div>
     </div>
   );
 }
 
 export function ChartPanel({
+  indexName,
+  activeStats,
   bars,
   intraday5m,
   prevClose,
@@ -294,6 +484,7 @@ export function ChartPanel({
   theme,
   fibSwing,
 }: ChartPanelProps) {
+  const panelRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
   const subPaneIdRef = useRef<string | null>(null);
@@ -304,6 +495,110 @@ export function ChartPanel({
   const [showAutoFib, setShowAutoFib] = useState<boolean>(true);
   const [manualFibMode, setManualFibMode] = useState<boolean>(false);
   const [subIndicator, setSubIndicator] = useState<SubIndicatorKey>('MACD');
+
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [forceRotate, setForceRotate] = useState<boolean | null>(null);
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844,
+  }));
+
+  const isPortraitViewport = viewport.h > viewport.w;
+  // Auto-rotate 90deg into landscape when fullscreen is opened on a portrait phone;
+  // automatically un-rotates if user physically rotates phone sideways.
+  const isRotated90 = isFullscreen && (forceRotate !== null ? forceRotate : isPortraitViewport);
+
+  // Remap pointer/touch coordinates cleanly when CSS-rotated 90deg on portrait iPhone
+  useRotatedPointerBridge(containerRef, isRotated90 && period !== 'intraday');
+
+  // Track viewport size & orientation changes
+  useEffect(() => {
+    const updateViewport = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+      if (window.innerWidth >= window.innerHeight) {
+        // Device is physically landscape; reset manual rotate override
+        setForceRotate(null);
+      }
+    };
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+    setForceRotate(null);
+    try {
+      const ori = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      ori?.unlock?.();
+    } catch {
+      // Ignore on iOS Safari
+    }
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const enterFullscreen = useCallback(() => {
+    setIsFullscreen(true);
+    setForceRotate(null);
+    // Best-effort native fullscreen + landscape lock on Android/Desktop (gracefully ignored on iOS Safari)
+    try {
+      const el = panelRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+      const req = el?.requestFullscreen?.() ?? el?.webkitRequestFullscreen?.();
+      if (req && typeof req.then === 'function') {
+        req
+          .then(() => {
+            try {
+              const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+              ori?.lock?.('landscape')?.catch(() => {});
+            } catch {
+              // Ignore
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // iOS Safari uses our CSS landscape fullscreen overlay seamlessly
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      exitFullscreen();
+    } else {
+      enterFullscreen();
+    }
+  }, [isFullscreen, enterFullscreen, exitFullscreen]);
+
+  // Lock background page scroll + handle ESC key + sync native fullscreen exit
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') exitFullscreen();
+    };
+    const onFsChange = () => {
+      // Only exit if browser natively entered and then user pressed Esc to leave native fullscreen
+      // (Avoids exiting on iOS where document.fullscreenElement is always null)
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, [isFullscreen, exitFullscreen]);
 
   const klineData: KLineData[] = useMemo(
     () =>
@@ -359,6 +654,32 @@ export function ChartPanel({
       subPaneIdRef.current = null;
     };
   }, [period]);
+
+  // Resize KLineChart cleanly whenever fullscreen / rotation / viewport dimensions change
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || period === 'intraday') return;
+    const resizeChart = () => {
+      const el = containerRef.current;
+      if (subPaneIdRef.current && el) {
+        const subH = isFullscreen
+          ? Math.max(82, Math.min(130, Math.round(el.clientHeight * 0.28)))
+          : 130;
+        chart.setPaneOptions({ id: subPaneIdRef.current, height: subH });
+      }
+      chart.resize();
+      if (isFullscreen) {
+        chart.setBarSpace(period === 'daily' ? 6 : 9);
+      } else {
+        chart.setBarSpace(period === 'daily' ? 7 : 10);
+      }
+    };
+    const raf = requestAnimationFrame(() => {
+      resizeChart();
+      setTimeout(resizeChart, 120);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isFullscreen, isRotated90, viewport.w, viewport.h, period]);
 
   // Update theme styles live
   useEffect(() => {
@@ -438,10 +759,13 @@ export function ChartPanel({
       const created = chart.getIndicators({ id });
       if (created.length > 0) {
         subPaneIdRef.current = created[0].paneId;
-        chart.setPaneOptions({ id: subPaneIdRef.current, height: 130 });
+        const el = containerRef.current;
+        const subH =
+          isFullscreen && el ? Math.max(82, Math.min(130, Math.round(el.clientHeight * 0.28))) : 130;
+        chart.setPaneOptions({ id: subPaneIdRef.current, height: subH });
       }
     }
-  }, [subIndicator, enePreset, period, track]);
+  }, [subIndicator, enePreset, period, track, isFullscreen]);
 
   // Sync Auto ZigZag Fibonacci overlay on daily chart
   useEffect(() => {
@@ -493,32 +817,101 @@ export function ChartPanel({
     setManualFibMode(false);
   };
 
+  const panelClass = [
+    'panel',
+    isFullscreen ? 'chart-panel-fullscreen' : '',
+    isRotated90 ? 'is-rotated-90' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <section className="panel" id="chart-panel">
-      {/* Period Selector Row */}
-      <div className="chart-period-bar">
-        <div className="period-tabs" role="tablist" aria-label="K线周期">
-          {PERIOD_TABS.map((t) => (
+    <section ref={panelRef} className={panelClass} id="chart-panel">
+      {/* Compact Landscape Fullscreen Top Info Bar */}
+      {isFullscreen && (
+        <div className="fs-topbar" id="chart-fullscreen-topbar">
+          <div className="fs-quote-inline">
+            <strong className="fs-title">{indexName}</strong>
+            <span className={`num fs-price ${dirClass(activeStats.change)}`}>
+              {fmtNum(activeStats.close, 2)}
+            </span>
+            <span className={`num fs-chg ${dirClass(activeStats.change)}`}>
+              {fmtSigned(activeStats.change, 2)} ({fmtSigned(activeStats.change_pct, 2, '%')})
+            </span>
+          </div>
+
+          <div className="period-tabs" role="tablist" aria-label="全屏K线周期">
+            {PERIOD_TABS.map((t) => (
+              <button
+                key={t.key}
+                id={`fs-period-tab-${t.key}`}
+                type="button"
+                role="tab"
+                aria-selected={period === t.key}
+                className={`period-tab ${period === t.key ? 'active' : ''}`}
+                onClick={() => onPeriodChange(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="fs-actions">
+            {isPortraitViewport && (
+              <button
+                type="button"
+                id="btn-toggle-rotate"
+                className={`pill-btn ${isRotated90 ? 'active' : ''}`}
+                onClick={() => setForceRotate((prev) => !(prev !== null ? prev : isPortraitViewport))}
+                title="切换横屏/竖屏视角"
+              >
+                <RotateCw size={12} /> {isRotated90 ? '横屏' : '竖屏'}
+              </button>
+            )}
             <button
-              key={t.key}
-              id={`period-tab-${t.key}`}
               type="button"
-              role="tab"
-              aria-selected={period === t.key}
-              className={`period-tab ${period === t.key ? 'active' : ''}`}
-              onClick={() => onPeriodChange(t.key)}
+              id="btn-fs-close"
+              className="pill-btn"
+              onClick={exitFullscreen}
+              aria-label="退出全屏"
             >
-              {t.label}
+              <X size={13} /> 退出
             </button>
-          ))}
+          </div>
         </div>
-        {period !== 'intraday' && (
-          <span className="sub-hint">长按十字查价 · 双指缩放</span>
-        )}
-      </div>
+      )}
+
+      {/* Standard Period Selector Row (non-fullscreen) */}
+      {!isFullscreen && (
+        <div className="chart-period-bar">
+          <div className="period-tabs" role="tablist" aria-label="K线周期">
+            {PERIOD_TABS.map((t) => (
+              <button
+                key={t.key}
+                id={`period-tab-${t.key}`}
+                type="button"
+                role="tab"
+                aria-selected={period === t.key}
+                className={`period-tab ${period === t.key ? 'active' : ''}`}
+                onClick={() => onPeriodChange(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {period !== 'intraday' && <span className="sub-hint">长按十字查价 · 双指缩放</span>}
+        </div>
+      )}
 
       {period === 'intraday' ? (
-        <IntradayReplayView points={intraday5m} prevClose={prevClose} track={track} />
+        <IntradayReplayView
+          points={intraday5m}
+          prevClose={prevClose}
+          track={track}
+          isFullscreen={isFullscreen}
+          isRotated90={isRotated90}
+          onToggleFullscreen={toggleFullscreen}
+        />
       ) : (
         <>
           {/* Main Chart Overlay Pills (Anti-crowding Design, Section 5.2) */}
@@ -587,8 +980,20 @@ export function ChartPanel({
             </button>
           </div>
 
-          {/* KLineChart v10 Canvas */}
-          <div ref={containerRef} className="chart-stage" id="klinechart-canvas" />
+          {/* KLineChart v10 Canvas Wrapper + Bottom-Right 『』 Fullscreen Button */}
+          <div className="chart-stage-wrap">
+            <div ref={containerRef} className="chart-stage" id="klinechart-canvas" />
+            <button
+              type="button"
+              id={isFullscreen ? 'btn-chart-exit-fullscreen' : 'btn-chart-fullscreen'}
+              className="chart-fullscreen-btn"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? '退出横屏全屏' : '横屏全屏看图'}
+              title={isFullscreen ? '退出横屏全屏' : '横屏全屏看图'}
+            >
+              <CornerBracketIcon exit={isFullscreen} />
+            </button>
+          </div>
 
           {/* Synced Sub-pane Indicator Switcher */}
           <div className="sub-bar" aria-label="副图指标切换">

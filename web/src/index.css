@@ -444,6 +444,15 @@ body {
   flex-shrink: 0;
 }
 
+.chart-stage-wrap {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chart-stage {
   position: relative;
   width: 100%;
@@ -455,6 +464,133 @@ body {
   .chart-stage {
     height: 470px;
   }
+}
+
+/* Bottom-right 『』 Corner Bracket Fullscreen Button */
+.chart-fullscreen-btn {
+  position: absolute;
+  right: 64px;
+  bottom: 30px;
+  z-index: 20;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f1f5f9;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.35);
+  transition: transform 0.14s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+[data-theme="light"] .chart-fullscreen-btn {
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+}
+
+.chart-fullscreen-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chart-fullscreen-btn:active {
+  transform: scale(0.93);
+}
+
+.chart-fullscreen-btn.is-intraday {
+  right: 18px;
+  bottom: 34px;
+}
+
+/* Fullscreen Landscape Chart Mode */
+.chart-panel-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  width: 100vw;
+  height: 100dvh;
+  border-radius: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+/* Auto 90deg Clockwise Landscape Rotation for Portrait-Locked iPhone */
+.chart-panel-fullscreen.is-rotated-90 {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: 100dvh;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  padding: 0 env(safe-area-inset-bottom, 0px) 0 env(safe-area-inset-top, 0px);
+}
+
+.chart-panel-fullscreen.is-rotated-90 .fs-topbar,
+.chart-panel-fullscreen.is-rotated-90 .overlay-bar,
+.chart-panel-fullscreen.is-rotated-90 .sub-bar {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.chart-panel-fullscreen .chart-stage {
+  height: 100%;
+  flex: 1;
+}
+
+.fs-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fs-topbar::-webkit-scrollbar {
+  display: none;
+}
+
+.fs-quote-inline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.fs-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.fs-price {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.fs-chg {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fs-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .sub-bar {
@@ -487,18 +623,36 @@ body {
   gap: 8px;
 }
 
+.intraday-wrap.is-fullscreen {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 14px 12px;
+}
+
+.intraday-svg-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
 .intraday-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 12px;
   color: var(--text-secondary);
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .intraday-svg {
   width: 100%;
   height: 310px;
   display: block;
+}
+
+.intraday-wrap.is-fullscreen .intraday-svg {
+  height: 100%;
 }
 
 /* Resonance Radar & Fibonacci Ladder */

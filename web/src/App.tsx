@@ -142,6 +142,8 @@ export function App() {
         {tab === 'market' && (
           <>
             <ChartPanel
+              indexName={summary.index_name}
+              activeStats={summary.tracks[track]}
               bars={activeBars}
               intraday5m={klines.intraday_5m}
               prevClose={summary.tracks[track].prev_close}
