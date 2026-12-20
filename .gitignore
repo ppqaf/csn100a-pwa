@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Frontend build & deps
+web/node_modules/
+web/dist/
+
+# Keep canonical SQLite ledger & exported JSON committed for zero-server GitHub Pages
+!data/csn100a.db
+!web/public/data/*.json
+
+# OS / Editor
+.DS_Store
+*.log

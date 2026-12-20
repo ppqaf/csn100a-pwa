@@ -1,0 +1,6 @@
+{
+  "description": "人工覆写事件表：用于记录特殊配股、累计≥5%非价格股本变动、半年期调样或纯度手动调整。日常分红/送转由引擎每日自动识别，无需手工录入。",
+  "corporate_actions": [],
+  "purity_overrides": {},
+  "constituent_swaps": []
+}
