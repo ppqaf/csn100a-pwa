@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/ChartPanel.tsx","./src/components/ConstituentsPanel.tsx","./src/components/QuoteHeader.tsx","./src/components/ResonanceRadar.tsx","./src/components/RiskLedgerPanel.tsx","./src/types/index.ts","./src/utils/cache.ts","./src/utils/format.ts","./src/utils/klineIndicators.ts"],"version":"5.9.3"}
