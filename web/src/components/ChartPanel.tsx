@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 import { registerCsnIndicators } from '../utils/klineIndicators';
+import { loadPrefs, savePrefs } from '../utils/prefs';
 
 interface ChartPanelProps {
   indexName: string;
@@ -27,19 +28,13 @@ interface ChartPanelProps {
   onPeriodChange: (p: PeriodKey) => void;
   theme: ThemeMode;
   fibSwing: FibSwing;
+  onNotify?: (msg: string) => void;
 }
 
-const PERIOD_TABS: { key: PeriodKey; label: string }[] = [
-  { key: 'daily', label: '日K' },
-  { key: 'weekly', label: '周K' },
-  { key: 'monthly', label: '月K' },
-  { key: 'intraday', label: '分时回放' },
-];
-
 const SUB_TABS: { key: SubIndicatorKey; label: string }[] = [
-  { key: 'MACD', label: 'MACD(2x)' },
-  { key: 'RSI', label: 'RSI(6/12/24/14)' },
-  { key: 'VOL', label: '成交额(亿)' },
+  { key: 'MACD', label: 'MACD' },
+  { key: 'RSI', label: 'RSI' },
+  { key: 'VOL', label: '成交额' },
   { key: 'ENE_DEV', label: 'ENE偏离%' },
 ];
 
@@ -122,7 +117,7 @@ function buildChartStyles(theme: ThemeMode) {
         { color: '#38BDF8', size: 1.1 }, // MA10
         { color: '#EC4899', size: 1.6 }, // MA20 月线生命线
         { color: '#10B981', size: 1.2 }, // MA120
-        { color: '#EF4444', size: 2.0 }, // MA200 年线牛熊线 (加粗)
+        { color: '#EF4444', size: 2.0 }, // MA200 年线牛熊线
       ],
       tooltip: {
         text: { color: textColor, size: 11 },
@@ -172,9 +167,6 @@ function useRotatedPointerBridge(
 
     const mapPoint = (el: HTMLElement, vx: number, vy: number) => {
       const box = el.getBoundingClientRect();
-      // For 90deg clockwise rotation:
-      // localX = vy - box.top, localY = box.right - vx
-      // KLineChart computes x = clientX - box.left, y = clientY - box.top
       return {
         clientX: box.left + (vy - box.top),
         clientY: box.top + (box.right - vx),
@@ -313,7 +305,7 @@ function IntradayReplayView({
   if (points.length < 2) {
     return (
       <div className="intraday-wrap" style={{ alignItems: 'center', justifyContent: 'center', height: 340 }}>
-        <span style={{ color: 'var(--text-muted)' }}>暂无最近交易日5分钟同步分时回放数据</span>
+        <span style={{ color: 'var(--text-muted)' }}>暂无最近交易日分时回放数据</span>
       </div>
     );
   }
@@ -364,7 +356,7 @@ function IntradayReplayView({
     <div className={`intraday-wrap ${isFullscreen ? 'is-fullscreen' : ''}`} id="intraday-replay-view">
       <div className="intraday-meta">
         <span>
-          {activePt.trade_date} <strong>{activePt.bar_time}</strong>（100只成分股5分钟同步截面合成）
+          {activePt.trade_date} <strong>{activePt.bar_time}</strong>（当日5分钟同步分时）
         </span>
         <span className={`num ${dirClass(activeVal - prevClose)}`} style={{ fontWeight: 700 }}>
           {fmtNum(activeVal, 2)} ({fmtSigned(activeChgPct, 2, '%')}) · 累额 {fmtNum(activePt.cum_turnover_yi, 1)}亿
@@ -483,18 +475,25 @@ export function ChartPanel({
   onPeriodChange,
   theme,
   fibSwing,
+  onNotify,
 }: ChartPanelProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
   const subPaneIdRef = useRef<string | null>(null);
   const barsRef = useRef<KLineData[]>([]);
+  const pendingDrawIdRef = useRef<string | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
 
-  const [mainOverlay, setMainOverlay] = useState<MainOverlayMode>('MA');
-  const [enePreset, setEnePreset] = useState<EnePresetKey>('index');
-  const [showAutoFib, setShowAutoFib] = useState<boolean>(true);
+  const initialPrefs = useMemo(() => loadPrefs(), []);
+  const [mainOverlay, setMainOverlay] = useState<MainOverlayMode>(initialPrefs.mainOverlay);
+  const [enePreset, setEnePreset] = useState<EnePresetKey>(initialPrefs.enePreset);
+  const [showAutoFib, setShowAutoFib] = useState<boolean>(initialPrefs.showAutoFib);
+  const [subIndicator, setSubIndicator] = useState<SubIndicatorKey>(initialPrefs.subIndicator);
+
   const [manualFibMode, setManualFibMode] = useState<boolean>(false);
-  const [subIndicator, setSubIndicator] = useState<SubIndicatorKey>('MACD');
+  const [manualFibCount, setManualFibCount] = useState<number>(0);
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [forceRotate, setForceRotate] = useState<boolean | null>(null);
@@ -503,20 +502,43 @@ export function ChartPanel({
     h: typeof window !== 'undefined' ? window.innerHeight : 844,
   }));
 
+  const hasIntraday = intraday5m.length >= 2;
+  const isKlineMode = period !== 'intraday';
+  const periodTabs = useMemo(() => {
+    const base: { key: PeriodKey; label: string }[] = [
+      { key: 'daily', label: '日K' },
+      { key: 'weekly', label: '周K' },
+      { key: 'monthly', label: '月K' },
+    ];
+    if (hasIntraday) {
+      base.push({ key: 'intraday', label: '分时回放' });
+    }
+    return base;
+  }, [hasIntraday]);
+
   const isPortraitViewport = viewport.h > viewport.w;
-  // Auto-rotate 90deg into landscape when fullscreen is opened on a portrait phone;
-  // automatically un-rotates if user physically rotates phone sideways.
   const isRotated90 = isFullscreen && (forceRotate !== null ? forceRotate : isPortraitViewport);
 
+  // Persist user's indicator preferences automatically
+  useEffect(() => {
+    savePrefs({ mainOverlay, enePreset, subIndicator, showAutoFib });
+  }, [mainOverlay, enePreset, subIndicator, showAutoFib]);
+
+  // Cleanup two-tap clear timer on unmount
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
   // Remap pointer/touch coordinates cleanly when CSS-rotated 90deg on portrait iPhone
-  useRotatedPointerBridge(containerRef, isRotated90 && period !== 'intraday');
+  useRotatedPointerBridge(containerRef, isRotated90 && isKlineMode);
 
   // Track viewport size & orientation changes
   useEffect(() => {
     const updateViewport = () => {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
       if (window.innerWidth >= window.innerHeight) {
-        // Device is physically landscape; reset manual rotate override
         setForceRotate(null);
       }
     };
@@ -549,7 +571,6 @@ export function ChartPanel({
   const enterFullscreen = useCallback(() => {
     setIsFullscreen(true);
     setForceRotate(null);
-    // Best-effort native fullscreen + landscape lock on Android/Desktop (gracefully ignored on iOS Safari)
     try {
       const el = panelRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
       const req = el?.requestFullscreen?.() ?? el?.webkitRequestFullscreen?.();
@@ -566,7 +587,7 @@ export function ChartPanel({
           .catch(() => {});
       }
     } catch {
-      // iOS Safari uses our CSS landscape fullscreen overlay seamlessly
+      // iOS Safari uses CSS landscape fullscreen overlay seamlessly
     }
   }, []);
 
@@ -578,7 +599,6 @@ export function ChartPanel({
     }
   }, [isFullscreen, enterFullscreen, exitFullscreen]);
 
-  // Lock background page scroll + handle ESC key + sync native fullscreen exit
   useEffect(() => {
     if (!isFullscreen) return;
     const prevOverflow = document.body.style.overflow;
@@ -587,16 +607,10 @@ export function ChartPanel({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') exitFullscreen();
     };
-    const onFsChange = () => {
-      // Only exit if browser natively entered and then user pressed Esc to leave native fullscreen
-      // (Avoids exiting on iOS where document.fullscreenElement is always null)
-    };
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('fullscreenchange', onFsChange);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('fullscreenchange', onFsChange);
     };
   }, [isFullscreen, exitFullscreen]);
 
@@ -615,9 +629,9 @@ export function ChartPanel({
   );
   barsRef.current = klineData;
 
-  // Initialize KLineChart v10 instance when not in intraday SVG mode
+  // Keep KLineChart alive across daily/weekly/monthly (zero flicker, keeps manual lines intact!)
   useEffect(() => {
-    if (period === 'intraday') return;
+    if (!isKlineMode) return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -652,13 +666,17 @@ export function ChartPanel({
       dispose(el);
       chartRef.current = null;
       subPaneIdRef.current = null;
+      pendingDrawIdRef.current = null;
+      setManualFibMode(false);
+      setManualFibCount(0);
     };
-  }, [period]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKlineMode]);
 
-  // Resize KLineChart cleanly whenever fullscreen / rotation / viewport dimensions change
+  // Resize KLineChart cleanly on fullscreen / rotation / viewport size changes without clobbering user zoom
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || period === 'intraday') return;
+    if (!chart || !isKlineMode) return;
     const resizeChart = () => {
       const el = containerRef.current;
       if (subPaneIdRef.current && el) {
@@ -668,18 +686,13 @@ export function ChartPanel({
         chart.setPaneOptions({ id: subPaneIdRef.current, height: subH });
       }
       chart.resize();
-      if (isFullscreen) {
-        chart.setBarSpace(period === 'daily' ? 6 : 9);
-      } else {
-        chart.setBarSpace(period === 'daily' ? 7 : 10);
-      }
     };
     const raf = requestAnimationFrame(() => {
       resizeChart();
       setTimeout(resizeChart, 120);
     });
     return () => cancelAnimationFrame(raf);
-  }, [isFullscreen, isRotated90, viewport.w, viewport.h, period]);
+  }, [isFullscreen, isRotated90, viewport.w, viewport.h, isKlineMode]);
 
   // Update theme styles live
   useEffect(() => {
@@ -688,10 +701,10 @@ export function ChartPanel({
     chart.setStyles(buildChartStyles(theme) as never);
   }, [theme]);
 
-  // Reload bars when track or bars change
+  // Update bars seamlessly when track or period changes (no destroy/recreate flash!)
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || period === 'intraday') return;
+    if (!chart || !isKlineMode) return;
     chart.setSymbol({
       ticker: `CSN100A-${track.toUpperCase()}`,
       pricePrecision: 2,
@@ -699,12 +712,12 @@ export function ChartPanel({
     });
     const periodType: PeriodType = period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'day';
     chart.setPeriod({ span: 1, type: periodType });
-  }, [klineData, track, period]);
+  }, [klineData, track, period, isKlineMode]);
 
-  // Sync Main Chart Overlay Indicators (MA5/10/20/120/200 | BBI | ENE dual-preset)
+  // Sync Main Chart Overlay Indicators (MA / BBI / ENE; tapping active pill toggles to naked candles)
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || period === 'intraday') return;
+    if (!chart || !isKlineMode) return;
 
     chart.removeIndicator({ paneId: 'candle_pane' });
     if (mainOverlay === 'MA') {
@@ -729,12 +742,12 @@ export function ChartPanel({
         true
       );
     }
-  }, [mainOverlay, enePreset, period, track]);
+  }, [mainOverlay, enePreset, isKlineMode]);
 
-  // Sync Sub-pane Indicator (MACD 2x | RSI Wilder | Turnover VOL | ENE_DEV)
+  // Sync Sub-pane Indicator
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || period === 'intraday') return;
+    if (!chart || !isKlineMode) return;
 
     if (subPaneIdRef.current) {
       chart.removeIndicator({ paneId: subPaneIdRef.current });
@@ -765,12 +778,12 @@ export function ChartPanel({
         chart.setPaneOptions({ id: subPaneIdRef.current, height: subH });
       }
     }
-  }, [subIndicator, enePreset, period, track, isFullscreen]);
+  }, [subIndicator, enePreset, isKlineMode, isFullscreen]);
 
-  // Sync Auto ZigZag Fibonacci overlay on daily chart
+  // Sync Auto ZigZag Fibonacci overlay (daily chart only)
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || period === 'intraday') return;
+    if (!chart || !isKlineMode) return;
 
     chart.removeOverlay({ groupId: 'auto_fib' });
     if (showAutoFib && period === 'daily' && fibSwing.valid && klineData.length > 0) {
@@ -795,26 +808,73 @@ export function ChartPanel({
         },
       });
     }
-  }, [showAutoFib, period, fibSwing, klineData, theme]);
+  }, [showAutoFib, period, fibSwing, klineData, theme, isKlineMode]);
 
-  const startManualFib = () => {
+  // Tap active overlay again to toggle OFF to clean naked candles ("按下去有回应，再按能收回")
+  const toggleMainOverlay = (key: Exclude<MainOverlayMode, 'NONE'>) => {
+    setMainOverlay((cur) => {
+      if (cur === key) {
+        onNotify?.('已隐藏主图指标，切换为裸K');
+        return 'NONE';
+      }
+      return key;
+    });
+  };
+
+  // Reversible manual Fibonacci draw: tap once to draw, tap again to cancel
+  const toggleManualFib = () => {
     const chart = chartRef.current;
     if (!chart) return;
+
+    if (manualFibMode) {
+      if (pendingDrawIdRef.current) {
+        chart.removeOverlay({ id: pendingDrawIdRef.current });
+        pendingDrawIdRef.current = null;
+      }
+      setManualFibMode(false);
+      onNotify?.('已取消手动画线');
+      return;
+    }
+
     setManualFibMode(true);
-    chart.createOverlay({
+    setConfirmClear(false);
+    onNotify?.('已开启磁铁吸附：在K线上轻点2处波段高低点');
+    const createdId = chart.createOverlay({
       name: 'fibonacciLine',
       groupId: 'manual_fib',
       paneId: 'candle_pane',
       mode: 'strong_magnet',
-      onDrawEnd: () => setManualFibMode(false),
+      onDrawEnd: () => {
+        pendingDrawIdRef.current = null;
+        setManualFibMode(false);
+        setManualFibCount((c) => c + 1);
+        onNotify?.('手动斐波那契波段已锁定');
+      },
     });
+    if (typeof createdId === 'string') {
+      pendingDrawIdRef.current = createdId;
+    }
   };
 
-  const clearManualFib = () => {
+  // Two-tap safe clear so accidental thumb touches never wipe user drawings
+  const handleClearManualFib = () => {
     const chart = chartRef.current;
-    if (!chart) return;
+    if (!chart || manualFibCount <= 0) return;
+
+    if (!confirmClear) {
+      setConfirmClear(true);
+      if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = window.setTimeout(() => setConfirmClear(false), 3000);
+      return;
+    }
+
+    if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
     chart.removeOverlay({ groupId: 'manual_fib' });
+    pendingDrawIdRef.current = null;
     setManualFibMode(false);
+    setManualFibCount(0);
+    setConfirmClear(false);
+    onNotify?.('已清除全部手动画线');
   };
 
   const panelClass = [
@@ -841,7 +901,7 @@ export function ChartPanel({
           </div>
 
           <div className="period-tabs" role="tablist" aria-label="全屏K线周期">
-            {PERIOD_TABS.map((t) => (
+            {periodTabs.map((t) => (
               <button
                 key={t.key}
                 id={`fs-period-tab-${t.key}`}
@@ -885,7 +945,7 @@ export function ChartPanel({
       {!isFullscreen && (
         <div className="chart-period-bar">
           <div className="period-tabs" role="tablist" aria-label="K线周期">
-            {PERIOD_TABS.map((t) => (
+            {periodTabs.map((t) => (
               <button
                 key={t.key}
                 id={`period-tab-${t.key}`}
@@ -899,11 +959,11 @@ export function ChartPanel({
               </button>
             ))}
           </div>
-          {period !== 'intraday' && <span className="sub-hint">长按十字查价 · 双指缩放</span>}
+          {isKlineMode && <span className="sub-hint">长按查价 · 双指缩放</span>}
         </div>
       )}
 
-      {period === 'intraday' ? (
+      {!isKlineMode ? (
         <IntradayReplayView
           points={intraday5m}
           prevClose={prevClose}
@@ -914,14 +974,13 @@ export function ChartPanel({
         />
       ) : (
         <>
-          {/* Main Chart Overlay Pills (Anti-crowding Design, Section 5.2) */}
+          {/* Main Chart Overlay Pills: Only show controls relevant right now; tap active pill again to hide */}
           <div className="overlay-bar" aria-label="主图叠加指标">
             {(
               [
-                { key: 'MA', label: 'MA(5/10/20/120/200)' },
-                { key: 'BBI', label: 'BBI多空' },
-                { key: 'ENE', label: 'ENE轨道' },
-                { key: 'NONE', label: '裸K' },
+                { key: 'MA', label: 'MA均线', title: 'MA5/10/20/120/200（再点隐藏为裸K）' },
+                { key: 'BBI', label: 'BBI多空', title: '多空分界线 3/6/12/24日（再点隐藏）' },
+                { key: 'ENE', label: 'ENE轨道', title: '轨道支撑压力线（再点隐藏）' },
               ] as const
             ).map((ov) => (
               <button
@@ -929,7 +988,8 @@ export function ChartPanel({
                 id={`overlay-btn-${ov.key}`}
                 type="button"
                 className={`pill-btn ${mainOverlay === ov.key ? 'active' : ''}`}
-                onClick={() => setMainOverlay(ov.key)}
+                onClick={() => toggleMainOverlay(ov.key)}
+                title={ov.title}
               >
                 {ov.label}
               </button>
@@ -942,42 +1002,54 @@ export function ChartPanel({
                   type="button"
                   id="ene-preset-toggle"
                   className="pill-btn active-gold"
-                  onClick={() => setEnePreset((p) => (p === 'index' ? 'default' : 'index'))}
+                  onClick={() => {
+                    const next = enePreset === 'index' ? 'default' : 'index';
+                    setEnePreset(next);
+                    onNotify?.(
+                      next === 'index'
+                        ? '已切换 ENE(10,5,5) 指数低波动适配参数'
+                        : '已切换 ENE(10,11,9) 东财个股默认参数'
+                    );
+                  }}
                   title="点击在指数适配(10,5,5)与东财默认(10,11,9)间切换"
                 >
-                  {enePreset === 'index' ? '参数: (10,5,5)指数适配' : '参数: (10,11,9)东财默认'}
+                  {enePreset === 'index' ? '(10,5,5)指数适配' : '(10,11,9)东财默认'}
                 </button>
               </>
             )}
 
             <span className="pill-divider" />
-            <button
-              type="button"
-              id="btn-toggle-autofib"
-              className={`pill-btn ${showAutoFib ? 'active-gold' : ''}`}
-              onClick={() => setShowAutoFib((v) => !v)}
-              title="ATR自适应ZigZag自动斐波那契回撤"
-            >
-              <Compass size={12} /> 自动斐波那契
-            </button>
+            {period === 'daily' && fibSwing.valid && (
+              <button
+                type="button"
+                id="btn-toggle-autofib"
+                className={`pill-btn ${showAutoFib ? 'active-gold' : ''}`}
+                onClick={() => setShowAutoFib((v) => !v)}
+                title="自动识别主波段并绘制斐波那契五级回撤线"
+              >
+                <Compass size={12} /> 自动斐波那契
+              </button>
+            )}
             <button
               type="button"
               id="btn-manual-fib"
               className={`pill-btn ${manualFibMode ? 'active' : ''}`}
-              onClick={startManualFib}
-              title="开启强磁铁吸附，轻点两处波段极值K线手动锁点画线"
+              onClick={toggleManualFib}
+              title={manualFibMode ? '再点一次取消当前画线' : '开启强磁铁吸附，轻点2处波段极值画线'}
             >
-              <Magnet size={12} /> {manualFibMode ? '请轻点2处极值K线...' : '手动磁铁画线'}
+              <Magnet size={12} /> {manualFibMode ? '点2处高低点 (再点取消)' : '手动画线'}
             </button>
-            <button
-              type="button"
-              id="btn-clear-manual-fib"
-              className="pill-btn"
-              onClick={clearManualFib}
-              title="清除手动斐波那契画线"
-            >
-              <Trash2 size={12} /> 清画线
-            </button>
+            {manualFibCount > 0 && (
+              <button
+                type="button"
+                id="btn-clear-manual-fib"
+                className={`pill-btn ${confirmClear ? 'is-danger-confirm' : ''}`}
+                onClick={handleClearManualFib}
+                title="需连续点击两次以防误触清除"
+              >
+                <Trash2 size={12} /> {confirmClear ? '再点确认清除?' : `清画线(${manualFibCount})`}
+              </button>
+            )}
           </div>
 
           {/* KLineChart v10 Canvas Wrapper + Bottom-Right 『』 Fullscreen Button */}
@@ -1012,12 +1084,12 @@ export function ChartPanel({
             </div>
             <span className="sub-hint">
               {subIndicator === 'MACD'
-                ? 'A股2倍柱标准 (12,26,9)'
+                ? 'A股2倍红绿柱 (12,26,9)'
                 : subIndicator === 'RSI'
-                  ? 'Wilder递推平滑 · RSI14≤30超卖'
+                  ? 'RSI14 ≤ 30 视为超卖'
                   : subIndicator === 'ENE_DEV'
-                    ? '收盘价相对ENE中轨偏离率%'
-                    : '100只成分股汇总成交额'}
+                    ? '收盘价相对轨道中线偏离%'
+                    : '100只成分股汇总成交额(亿)'}
             </span>
           </div>
         </>

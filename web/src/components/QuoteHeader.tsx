@@ -1,6 +1,7 @@
 import { Moon, RefreshCw, Sun } from 'lucide-react';
 import type { SummaryPayload, ThemeMode, TrackKey } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
+import { TRACK_META } from '../utils/prefs';
 
 interface QuoteHeaderProps {
   summary: SummaryPayload;
@@ -10,13 +11,11 @@ interface QuoteHeaderProps {
   onToggleTheme: () => void;
   onRefresh: () => void;
   refreshing: boolean;
+  compact: boolean;
+  onExpandHeader?: () => void;
 }
 
-const TRACK_LABELS: { key: TrackKey; label: string }[] = [
-  { key: 'price', label: '价格指数' },
-  { key: 'tr', label: '全收益 TR' },
-  { key: 'ew', label: '赛道等权 EW' },
-];
+const TRACK_KEYS: TrackKey[] = ['price', 'tr', 'ew'];
 
 export function QuoteHeader({
   summary,
@@ -26,18 +25,77 @@ export function QuoteHeader({
   onToggleTheme,
   onRefresh,
   refreshing,
+  compact,
+  onExpandHeader,
 }: QuoteHeaderProps) {
   const stats = summary.tracks[track];
   const colorCls = dirClass(stats.change);
+  const meta = TRACK_META[track];
+
+  if (compact) {
+    const shortTitle = summary.index_name.replace(/指数$/, '');
+    return (
+      <header className="quote-header is-compact" id="quote-header">
+        <div className="compact-row">
+          <button
+            type="button"
+            className="compact-quote-btn"
+            onClick={onExpandHeader}
+            title="点击回到顶部查看完整行情"
+          >
+            <strong className="compact-name">{shortTitle}</strong>
+            <span className={`num compact-pt ${colorCls}`}>{fmtNum(stats.close, 2)}</span>
+            <span className={`num compact-pct ${colorCls}`}>{fmtSigned(stats.change_pct, 2, '%')}</span>
+          </button>
+
+          <div className="compact-right">
+            <div className="track-switch is-mini" role="tablist" aria-label="指数轨线切换">
+              {TRACK_KEYS.map((key) => (
+                <button
+                  key={key}
+                  id={`track-tab-${key}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={track === key}
+                  className={`track-btn ${track === key ? 'active' : ''}`}
+                  onClick={() => onTrackChange(key)}
+                >
+                  {TRACK_META[key].shortLabel}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              id="btn-refresh-data"
+              className="icon-btn"
+              onClick={onRefresh}
+              aria-label="刷新最新数据"
+              title="刷新最新收盘数据"
+            >
+              <RefreshCw size={14} className={refreshing ? 'spin' : undefined} />
+            </button>
+            <button
+              type="button"
+              id="btn-toggle-theme"
+              className="icon-btn"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? '切换浅色模式' : '切换暗黑模式'}
+              title={theme === 'dark' ? '切换浅色模式' : '切换暗黑模式'}
+            >
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="quote-header" id="quote-header">
       <div className="header-top-row">
         <div className="brand-title">
           <h1>{summary.index_name}</h1>
-          <span className="brand-code">
-            {track === 'price' ? 'CSN100A' : track === 'tr' ? 'CSN100A-TR' : 'CSN100A-EW'}
-          </span>
+          <span className="brand-code">{meta.code}</span>
         </div>
         <div className="header-actions">
           <span className="date-chip num" title={`基日 ${summary.base_date} = 1000.00`}>
@@ -59,27 +117,30 @@ export function QuoteHeader({
             className="icon-btn"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? '切换浅色模式' : '切换暗黑模式'}
-            title={theme === 'dark' ? '切换东财经典浅色' : '切换专业暗黑模式'}
+            title={theme === 'dark' ? '切换浅色模式' : '切换暗黑模式'}
           >
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
           </button>
         </div>
       </div>
 
-      <div className="track-switch" role="tablist" aria-label="指数轨线切换">
-        {TRACK_LABELS.map((item) => (
-          <button
-            key={item.key}
-            id={`track-tab-${item.key}`}
-            type="button"
-            role="tab"
-            aria-selected={track === item.key}
-            className={`track-btn ${track === item.key ? 'active' : ''}`}
-            onClick={() => onTrackChange(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="track-row">
+        <div className="track-switch" role="tablist" aria-label="指数轨线切换">
+          {TRACK_KEYS.map((key) => (
+            <button
+              key={key}
+              id={`track-tab-${key}`}
+              type="button"
+              role="tab"
+              aria-selected={track === key}
+              className={`track-btn ${track === key ? 'active' : ''}`}
+              onClick={() => onTrackChange(key)}
+            >
+              {TRACK_META[key].label}
+            </button>
+          ))}
+        </div>
+        {track !== 'price' && <span className="track-micro-hint">{meta.hint}</span>}
       </div>
 
       <div className="quote-hero">
@@ -121,9 +182,9 @@ export function QuoteHeader({
           <div className="q-metric">
             <span className="q-label">涨平跌</span>
             <span className="breadth-inline num">
-              <span className="is-up">{summary.up_count}</span>
-              <span className="is-flat">{summary.flat_count}</span>
-              <span className="is-down">{summary.down_count}</span>
+              <span className="is-up">涨{summary.up_count}</span>
+              <span className="is-flat">平{summary.flat_count}</span>
+              <span className="is-down">跌{summary.down_count}</span>
             </span>
           </div>
         </div>
