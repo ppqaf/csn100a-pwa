@@ -1429,4 +1429,471 @@ body {
   animation: spin 0.9s linear infinite;
 }
 
+/* Safety Pills & Filter Chips */
+.stock-name-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
 
+.safety-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.safety-pill.is-safe {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.safety-pill.is-warn {
+  background: var(--gold-bg);
+  color: var(--gold);
+}
+
+.safety-pill.is-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.pill-btn.active-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+/* Stock Safety Audit Drawer (Mobile Bottom Sheet -> Desktop Centered Modal) */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: drawer-backdrop-in 0.16s ease-out;
+}
+
+@media (min-width: 640px) {
+  .drawer-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+@keyframes drawer-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.audit-drawer {
+  width: 100%;
+  max-width: 620px;
+  max-height: 90dvh;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 18px 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 -10px 36px rgba(2, 6, 23, 0.45);
+  animation: drawer-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 640px) {
+  .audit-drawer {
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    max-height: 86dvh;
+    box-shadow: 0 20px 56px rgba(2, 6, 23, 0.5);
+  }
+}
+
+@keyframes drawer-sheet-up {
+  from { opacity: 0.4; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.audit-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 14px 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.audit-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.audit-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.audit-title-line h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.audit-price-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.audit-price-line strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.audit-meta-sep {
+  color: var(--text-muted);
+}
+
+.audit-drawer-body {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px calc(20px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Verdict Banner */
+.audit-verdict-card {
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audit-verdict-card.is-safe {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: linear-gradient(180deg, var(--ok-bg), var(--bg-elevated));
+}
+
+.audit-verdict-card.is-warning {
+  border-color: rgba(245, 158, 11, 0.38);
+  background: linear-gradient(180deg, var(--gold-bg), var(--bg-elevated));
+}
+
+.audit-verdict-card.is-danger {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: linear-gradient(180deg, var(--danger-bg), var(--bg-elevated));
+}
+
+.audit-verdict-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.audit-verdict-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audit-score-box {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.audit-score-box strong {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.audit-score-box span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.audit-verdict-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.audit-verdict-advice {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.audit-verdict-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.f10-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.f10-link:hover {
+  text-decoration: underline;
+}
+
+/* 2x2 Key Metrics Strip (Dividend, Payout, 30Y Spread, ROIC vs WACC) */
+.audit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.audit-kpi-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  color: var(--text-primary);
+  font-family: inherit;
+}
+
+.audit-kpi-card.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.audit-kpi-card.is-clickable:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.audit-kpi-val {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  margin-top: 1px;
+}
+
+.audit-wacc-small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.audit-wacc-note {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin-top: -6px;
+}
+
+/* Sections (Business Logic, Fraud Flags, 6 Factors) */
+.audit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audit-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.audit-section-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+}
+
+.biz-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.biz-row {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 8px;
+  align-items: start;
+}
+
+.biz-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  text-align: center;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.biz-row p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+/* Check Lists (4 Red Flags + 6 Fundamental Factors) */
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.check-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.check-item.is-danger {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: var(--danger-bg);
+}
+
+.check-item.is-warn {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.check-item-row {
+  display: flex;
+  align-items: center;
+}
+
+.check-item-row input[type="checkbox"] {
+  margin: 0 0 0 10px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.check-item-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.check-item-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.check-item-title svg {
+  flex-shrink: 0;
+}
+
+.check-rule-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.check-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.check-item-reason {
+  padding: 7px 12px 9px 31px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.audit-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}

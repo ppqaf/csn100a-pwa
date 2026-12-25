@@ -5,8 +5,11 @@ import { ConstituentsPanel } from './components/ConstituentsPanel';
 import { QuoteHeader } from './components/QuoteHeader';
 import { ResonanceRadar } from './components/ResonanceRadar';
 import { RiskLedgerPanel } from './components/RiskLedgerPanel';
+import { StockAuditDrawer } from './components/StockAuditDrawer';
 import type {
   AppTabKey,
+  AuditsPayload,
+  ConstituentItem,
   ConstituentsPayload,
   KlinesPayload,
   PeriodKey,
@@ -21,9 +24,10 @@ interface CachedBundle {
   summary: SummaryPayload;
   klines: KlinesPayload;
   constituents: ConstituentsPayload;
+  audits: AuditsPayload | null;
 }
 
-const CACHE_KEY = 'csn100a_bundle_v1';
+const CACHE_KEY = 'csn100a_bundle_v2';
 const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
 async function fetchJson<T>(relativePath: string): Promise<T> {
@@ -49,6 +53,7 @@ export function App() {
   const [period, setPeriod] = useState<PeriodKey>(initialPrefs.period);
   const [tab, setTab] = useState<AppTabKey>('market');
   const [selectedSector, setSelectedSector] = useState<string>('ALL');
+  const [inspectedCode, setInspectedCode] = useState<string | null>(null);
   const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
 
   const [theme, setTheme] = useState<ThemeMode>(initialTheme.theme);
@@ -71,12 +76,10 @@ export function App() {
     };
   }, []);
 
-  // Persist track & period automatically
   useEffect(() => {
     savePrefs({ track, period });
   }, [track, period]);
 
-  // Sync theme attribute, status bar color, and follow OS theme unless user manually toggled
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.getElementById('meta-theme-color');
@@ -97,7 +100,6 @@ export function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // Auto-compact sticky header when scrolling down on Market tab to give maximum chart/list height
   useEffect(() => {
     const onScroll = () => {
       setScrolledPastHero(window.scrollY > 110);
@@ -110,18 +112,19 @@ export function App() {
     async (userTriggered = false) => {
       setRefreshing(true);
       try {
-        const [summary, klines, constituents] = await Promise.all([
+        const [summary, klines, constituents, audits] = await Promise.all([
           fetchJson<SummaryPayload>('./data/summary.json'),
           fetchJson<KlinesPayload>('./data/klines.json'),
           fetchJson<ConstituentsPayload>('./data/constituents.json'),
+          fetchJson<AuditsPayload>('./data/audits.json').catch(() => null),
         ]);
         lastFetchAtRef.current = Date.now();
         const prevUpdated = bundleRef.current?.summary.updated_at;
-        const changed = prevUpdated !== summary.updated_at;
+        const hadAudits = Boolean(bundleRef.current?.audits);
+        const changed = prevUpdated !== summary.updated_at || (!hadAudits && Boolean(audits));
 
-        // Avoid unnecessary re-renders if server data hasn't changed (never disturb user's zoom/scroll)
         if (changed || !bundleRef.current) {
-          const next: CachedBundle = { summary, klines, constituents };
+          const next: CachedBundle = { summary, klines, constituents, audits };
           setBundle(next);
           await idbSet(CACHE_KEY, next);
         }
@@ -147,7 +150,6 @@ export function App() {
     [showToast]
   );
 
-  // Cold-start instant boot from IndexedDB, then silent network refresh
   useEffect(() => {
     let active = true;
     (async () => {
@@ -165,7 +167,6 @@ export function App() {
     };
   }, [loadNetworkData]);
 
-  // Silently check for fresh daily close data when user reopens the iPhone app after 15+ min
   useEffect(() => {
     const onVisible = () => {
       if (
@@ -183,7 +184,7 @@ export function App() {
     return (
       <div className="loading-screen">
         <strong style={{ fontSize: 16 }}>六张网100指数 (CSN100A)</strong>
-        <span>{error ? `加载失败：${error}` : '正在载入最新收盘数据与历史K线...'}</span>
+        <span>{error ? `加载失败：${error}` : '正在载入最新收盘数据与成分股排雷体检...'}</span>
         {error && (
           <button type="button" className="pill-btn active" onClick={() => loadNetworkData(true)}>
             重试加载
@@ -193,8 +194,7 @@ export function App() {
     );
   }
 
-  const { summary, klines, constituents } = bundle;
-  // Auto-fallback to daily if saved period was intraday but no intraday data exists
+  const { summary, klines, constituents, audits } = bundle;
   const effectivePeriod: PeriodKey =
     period === 'intraday' && klines.intraday_5m.length < 2 ? 'daily' : period;
 
@@ -208,9 +208,13 @@ export function App() {
   const activeFib = track === 'tr' ? summary.fibonacci.tr : summary.fibonacci.price;
   const isHeaderCompact = tab !== 'market' || scrolledPastHero;
 
+  const inspectedStock: ConstituentItem | null = inspectedCode
+    ? constituents.items.find((x) => x.code === inspectedCode) ?? null
+    : null;
+  const inspectedAudit = inspectedCode && audits ? audits.items[inspectedCode] ?? null : null;
+
   const switchTab = (nextTab: AppTabKey) => {
     if (nextTab === tab) {
-      // Native iOS tab-bar habit: tapping active tab again smoothly scrolls back to top
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -274,6 +278,9 @@ export function App() {
               items={constituents.items}
               selectedSector={selectedSector}
               onSelectSector={setSelectedSector}
+              onInspectStock={(item) => setInspectedCode(item.code)}
+              bondYields={summary.bond_yields ?? constituents.bond_yields}
+              safetyOverview={summary.safety_overview ?? constituents.safety_overview}
               compact
               onOpenFull={(sec) => {
                 if (sec) setSelectedSector(sec);
@@ -290,6 +297,9 @@ export function App() {
             items={constituents.items}
             selectedSector={selectedSector}
             onSelectSector={setSelectedSector}
+            onInspectStock={(item) => setInspectedCode(item.code)}
+            bondYields={summary.bond_yields ?? constituents.bond_yields}
+            safetyOverview={summary.safety_overview ?? constituents.safety_overview}
           />
         )}
 
@@ -301,6 +311,14 @@ export function App() {
           />
         )}
       </main>
+
+      {inspectedStock && (
+        <StockAuditDrawer
+          stock={inspectedStock}
+          audit={inspectedAudit}
+          onClose={() => setInspectedCode(null)}
+        />
+      )}
 
       {toast && (
         <div className="toast-pill" role="status" aria-live="polite" id="app-toast">

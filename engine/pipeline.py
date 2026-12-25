@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import logging
+import math
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -41,6 +42,12 @@ from .fetcher import (
     fetch_latest_quotes,
 )
 from .fibonacci import analyze_fibonacci_and_resonance
+from .fundamentals import (
+    evaluate_stock_safety,
+    fetch_china_bond_yields,
+    fetch_or_load_fundamentals,
+    load_business_logic,
+)
 from .indicators import compute_all_indicators
 from .weighting import (
     audit_portfolio_metrics,
@@ -890,6 +897,32 @@ def run_full_pipeline(
         prev_adj_mcaps[code] = b["prev_close_raw"] * pos.adj_shares * pos.weight_factor
     tot_prev_adj_mcap = sum(prev_adj_mcaps.values())
 
+    # Fetch live China 10Y / 30Y Gov Bond yields & 7-day cached Eastmoney F10 statements
+    bond_yields = fetch_china_bond_yields()
+    business_profiles = load_business_logic()
+    conn_fin = init_db(db_path)
+    try:
+        fundamentals_map = fetch_or_load_fundamentals(conn_fin, codes)
+    finally:
+        conn_fin.close()
+
+    audits_by_code: dict[str, dict[str, Any]] = {}
+    safety_counts = {"safe": 0, "warning": 0, "danger": 0}
+
+    def _calc_ann_vol_60d(stock_code: str) -> float | None:
+        recent_dates = ordered_dates[-61:]
+        closes_60 = [
+            filled_bars[stock_code][d]["close_hfq"]
+            for d in recent_dates
+            if d in filled_bars[stock_code] and filled_bars[stock_code][d]["close_hfq"] > 0
+        ]
+        if len(closes_60) < 15:
+            return None
+        rets = [(closes_60[i] - closes_60[i - 1]) / closes_60[i - 1] for i in range(1, len(closes_60))]
+        mean_r = sum(rets) / len(rets)
+        var_r = sum((r - mean_r) ** 2 for r in rets) / max(1, len(rets) - 1)
+        return round(math.sqrt(var_r) * math.sqrt(252.0) * 100.0, 1)
+
     for c in constituents:
         code = c["code"]
         pos = positions_price[code]
@@ -921,6 +954,20 @@ def run_full_pipeline(
         else:
             sc["flat_count"] += 1
 
+        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + WACC + 30Y bond spread + business logic)
+        c_with_sec = {**c, "sector_name": sectors_meta[sec]["name"]}
+        audit_obj = evaluate_stock_safety(
+            constituent=c_with_sec,
+            fin=fundamentals_map.get(code, {"ok": False}),
+            price=close_px,
+            ann_vol_60d=_calc_ann_vol_60d(code),
+            cn10y=bond_yields["cn10y"],
+            cn30y=bond_yields["cn30y"],
+            business_profiles=business_profiles,
+        )
+        audits_by_code[code] = audit_obj
+        safety_counts[audit_obj["level"]] = safety_counts.get(audit_obj["level"], 0) + 1
+
         constituents_export.append(
             {
                 "seq": c["seq"],
@@ -943,7 +990,13 @@ def run_full_pipeline(
                 "point_contribution": round(pt_contrib, 3),
                 "purity": c["purity"],
                 "pe_ttm": c["pe_ttm"],
-                "dividend_yield": c["dividend_yield"],
+                "dividend_yield": audit_obj["dividend_yield"],
+                "payout_ratio": audit_obj["payout_ratio"],
+                "spread_30y": audit_obj["spread_30y"],
+                "safety_score": audit_obj["score"],
+                "safety_level": audit_obj["level"],
+                "safety_pass": audit_obj["pass_count"],
+                "safety_red": audit_obj["red_count"],
                 "turnover_yi": round(stock_turn_yi, 2),
                 "float_mcap_yi": round(q.float_mcap_yi, 2),
                 "is_suspended": bool(b["is_suspended"]),
@@ -1153,6 +1206,8 @@ def run_full_pipeline(
         },
         "sectors": sector_list,
         "risk_audit": risk_audit,
+        "bond_yields": bond_yields,
+        "safety_overview": safety_counts,
         "divisor_ledger": [
             {
                 "effective_date": r.effective_date,
@@ -1194,8 +1249,18 @@ def run_full_pipeline(
     constituents_payload = {
         "latest_trade_date": latest_date,
         "total": len(constituents_export),
+        "bond_yields": bond_yields,
+        "safety_overview": safety_counts,
         "sectors": sector_list,
         "items": constituents_export,
+    }
+
+    audits_payload = {
+        "latest_trade_date": latest_date,
+        "updated_at": now_iso(),
+        "bond_yields": bond_yields,
+        "safety_overview": safety_counts,
+        "items": audits_by_code,
     }
 
     with open(out_dir / "summary.json", "w", encoding="utf-8") as f:
@@ -1204,6 +1269,8 @@ def run_full_pipeline(
         json.dump(klines_payload, f, ensure_ascii=False, separators=(",", ":"))
     with open(out_dir / "constituents.json", "w", encoding="utf-8") as f:
         json.dump(constituents_payload, f, ensure_ascii=False, separators=(",", ":"))
+    with open(out_dir / "audits.json", "w", encoding="utf-8") as f:
+        json.dump(audits_payload, f, ensure_ascii=False, separators=(",", ":"))
 
     logger.info(
         "Pipeline finished: %s | Price=%.2f (%+.2f%%) | TR=%.2f | EW=%.2f | %d days | %d 5m bars",

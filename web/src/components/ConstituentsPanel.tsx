@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Search, X } from 'lucide-react';
-import type { ConstituentItem, SectorAttribution } from '../types';
+import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Search, ShieldCheck, X } from 'lucide-react';
+import type { BondYields, ConstituentItem, SafetyLevel, SafetyOverview, SectorAttribution } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 
 interface ConstituentsPanelProps {
@@ -8,22 +8,50 @@ interface ConstituentsPanelProps {
   items: ConstituentItem[];
   selectedSector: string;
   onSelectSector: (sector: string) => void;
+  onInspectStock: (item: ConstituentItem) => void;
+  bondYields?: BondYields;
+  safetyOverview?: SafetyOverview;
   compact?: boolean;
   onOpenFull?: (sector?: string) => void;
 }
 
-type SortKey = 'point_contribution' | 'current_weight' | 'change_pct' | 'price' | 'purity' | 'dividend_yield';
+type SortKey =
+  | 'point_contribution'
+  | 'current_weight'
+  | 'change_pct'
+  | 'price'
+  | 'safety_score'
+  | 'spread_30y'
+  | 'payout_ratio';
 type SortDir = 'desc' | 'asc';
+type SafetyFilter = 'ALL' | SafetyLevel;
+
+function SafetyBadge({ item }: { item: ConstituentItem }) {
+  const level = item.safety_level;
+  const score = item.safety_score;
+  if (!level || score === undefined) return null;
+  if (level === 'safe') {
+    return <span className="safety-pill is-safe num">安全 {score}</span>;
+  }
+  if (level === 'danger') {
+    return <span className="safety-pill is-danger num">红灯 0</span>;
+  }
+  return <span className="safety-pill is-warn num">留意 {score}</span>;
+}
 
 export function ConstituentsPanel({
   sectors,
   items,
   selectedSector,
   onSelectSector,
+  onInspectStock,
+  bondYields,
+  safetyOverview,
   compact = false,
   onOpenFull,
 }: ConstituentsPanelProps) {
   const [query, setQuery] = useState('');
+  const [safetyFilter, setSafetyFilter] = useState<SafetyFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('point_contribution');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
@@ -45,6 +73,7 @@ export function ConstituentsPanel({
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
       if (!compact && selectedSector !== 'ALL' && item.sector !== selectedSector) return false;
+      if (!compact && safetyFilter !== 'ALL' && item.safety_level !== safetyFilter) return false;
       if (!compact && q) {
         return (
           item.code.includes(q) ||
@@ -62,12 +91,14 @@ export function ConstituentsPanel({
         const diff = Math.abs(b.point_contribution) - Math.abs(a.point_contribution);
         return diff * mult;
       }
-      return (b[sortBy] - a[sortBy]) * mult;
+      const av = a[sortBy] ?? -999;
+      const bv = b[sortBy] ?? -999;
+      return (bv - av) * mult;
     });
-  }, [items, selectedSector, query, sortBy, sortDir, compact]);
+  }, [items, selectedSector, safetyFilter, query, sortBy, sortDir, compact]);
 
   const displayed = compact ? filtered.slice(0, 6) : filtered;
-  const hasFilter = selectedSector !== 'ALL' || query.trim().length > 0;
+  const hasFilter = selectedSector !== 'ALL' || safetyFilter !== 'ALL' || query.trim().length > 0;
 
   const renderSortIcon = (key: SortKey) => {
     if (sortBy !== key) return null;
@@ -167,19 +198,28 @@ export function ConstituentsPanel({
         </div>
       </section>
 
-      {/* Constituents Table: Clean Top-6 Spotlight on Home; Full Filterable & Sortable Table on Constituents Tab */}
+      {/* Constituents Table: Click any stock to open instant Safety Audit Drawer */}
       <section className="panel" id="constituents-table-panel">
         <div className="panel-header">
           <h2 className="panel-title">
-            {compact ? '今日核心影响成分股（前6）' : `成分股明细（${filtered.length} / 100只）`}
+            <ShieldCheck size={15} color="var(--ok)" />
+            {compact ? '今日核心影响成分股（前6）' : `成分股排雷与明细（${filtered.length} / 100只）`}
           </h2>
           {compact && onOpenFull ? (
             <button type="button" className="pill-btn active" onClick={() => onOpenFull('ALL')}>
               全部100只 <ChevronRight size={13} />
             </button>
           ) : (
-            <span className="sub-hint">点表头可排序</span>
+            bondYields && (
+              <span className="date-chip num" title={`基准日期 ${bondYields.date}`}>
+                30Y中债 {fmtNum(bondYields.cn30y, 2)}%
+              </span>
+            )
           )}
+        </div>
+
+        <div className="panel-sub-note">
+          点击任意成分股，秒看「安不安全（六要素+造假红灯）」、股息/分红率、30Y国债利差与供需商业逻辑。
         </div>
 
         {!compact && (
@@ -209,13 +249,53 @@ export function ConstituentsPanel({
               </div>
             </div>
 
+            {/* Safety Quick-Filter Chips (only show 红灯 chip when count > 0) */}
+            {safetyOverview && (
+              <div className="chip-scroll" id="safety-filter-bar">
+                <button
+                  type="button"
+                  id="safety-filter-all"
+                  className={`pill-btn ${safetyFilter === 'ALL' ? 'active' : ''}`}
+                  onClick={() => setSafetyFilter('ALL')}
+                >
+                  全部体检 ({items.length})
+                </button>
+                <button
+                  type="button"
+                  id="safety-filter-safe"
+                  className={`pill-btn ${safetyFilter === 'safe' ? 'active-ok' : ''}`}
+                  onClick={() => setSafetyFilter((f) => (f === 'safe' ? 'ALL' : 'safe'))}
+                >
+                  安全过关 ({safetyOverview.safe})
+                </button>
+                <button
+                  type="button"
+                  id="safety-filter-warning"
+                  className={`pill-btn ${safetyFilter === 'warning' ? 'active-gold' : ''}`}
+                  onClick={() => setSafetyFilter((f) => (f === 'warning' ? 'ALL' : 'warning'))}
+                >
+                  需留意 ({safetyOverview.warning})
+                </button>
+                {safetyOverview.danger > 0 && (
+                  <button
+                    type="button"
+                    id="safety-filter-danger"
+                    className={`pill-btn ${safetyFilter === 'danger' ? 'is-danger-confirm' : ''}`}
+                    onClick={() => setSafetyFilter((f) => (f === 'danger' ? 'ALL' : 'danger'))}
+                  >
+                    触发红灯 ({safetyOverview.danger})
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="chip-scroll">
               <button
                 type="button"
                 className={`pill-btn ${selectedSector === 'ALL' ? 'active' : ''}`}
                 onClick={() => onSelectSector('ALL')}
               >
-                全部 (100)
+                全赛道 (100)
               </button>
               {sectors.map((s) => {
                 const active = selectedSector === s.sector;
@@ -243,6 +323,7 @@ export function ConstituentsPanel({
                 className="pill-btn active"
                 onClick={() => {
                   setQuery('');
+                  setSafetyFilter('ALL');
                   onSelectSector('ALL');
                 }}
               >
@@ -255,51 +336,90 @@ export function ConstituentsPanel({
             <table className="stock-table">
               <thead>
                 <tr>
-                  <th>名称 / 赛道</th>
+                  <th>名称 / 安全体检</th>
                   <th>
-                    <button type="button" className={`th-sort ${sortBy === 'price' ? 'active' : ''}`} onClick={() => handleSortHeader('price')}>
+                    <button
+                      type="button"
+                      className={`th-sort ${sortBy === 'price' ? 'active' : ''}`}
+                      onClick={() => handleSortHeader('price')}
+                    >
                       收盘价{renderSortIcon('price')}
                     </button>
                   </th>
                   <th>
-                    <button type="button" className={`th-sort ${sortBy === 'change_pct' ? 'active' : ''}`} onClick={() => handleSortHeader('change_pct')}>
+                    <button
+                      type="button"
+                      className={`th-sort ${sortBy === 'change_pct' ? 'active' : ''}`}
+                      onClick={() => handleSortHeader('change_pct')}
+                    >
                       涨跌幅{renderSortIcon('change_pct')}
                     </button>
                   </th>
                   <th>
-                    <button type="button" className={`th-sort ${sortBy === 'point_contribution' ? 'active' : ''}`} onClick={() => handleSortHeader('point_contribution')}>
+                    <button
+                      type="button"
+                      className={`th-sort ${sortBy === 'point_contribution' ? 'active' : ''}`}
+                      onClick={() => handleSortHeader('point_contribution')}
+                    >
                       点数贡献{renderSortIcon('point_contribution')}
-                    </button>
-                  </th>
-                  <th>
-                    <button type="button" className={`th-sort ${sortBy === 'current_weight' ? 'active' : ''}`} onClick={() => handleSortHeader('current_weight')}>
-                      权重%{renderSortIcon('current_weight')}
                     </button>
                   </th>
                   {!compact && (
                     <>
                       <th>
-                        <button type="button" className={`th-sort ${sortBy === 'purity' ? 'active' : ''}`} onClick={() => handleSortHeader('purity')}>
-                          纯度{renderSortIcon('purity')}
+                        <button
+                          type="button"
+                          className={`th-sort ${sortBy === 'safety_score' ? 'active' : ''}`}
+                          onClick={() => handleSortHeader('safety_score')}
+                        >
+                          安全分{renderSortIcon('safety_score')}
                         </button>
                       </th>
                       <th>
-                        <button type="button" className={`th-sort ${sortBy === 'dividend_yield' ? 'active' : ''}`} onClick={() => handleSortHeader('dividend_yield')}>
-                          PE / 股息{renderSortIcon('dividend_yield')}
+                        <button
+                          type="button"
+                          className={`th-sort ${sortBy === 'spread_30y' ? 'active' : ''}`}
+                          onClick={() => handleSortHeader('spread_30y')}
+                        >
+                          股息 / 30Y利差{renderSortIcon('spread_30y')}
+                        </button>
+                      </th>
+                      <th>
+                        <button
+                          type="button"
+                          className={`th-sort ${sortBy === 'payout_ratio' ? 'active' : ''}`}
+                          onClick={() => handleSortHeader('payout_ratio')}
+                        >
+                          分红率{renderSortIcon('payout_ratio')}
+                        </button>
+                      </th>
+                      <th>
+                        <button
+                          type="button"
+                          className={`th-sort ${sortBy === 'current_weight' ? 'active' : ''}`}
+                          onClick={() => handleSortHeader('current_weight')}
+                        >
+                          权重%{renderSortIcon('current_weight')}
                         </button>
                       </th>
                     </>
                   )}
+                  <th style={{ width: 22 }} aria-label="详情" />
                 </tr>
               </thead>
               <tbody>
                 {displayed.map((item) => (
-                  <tr key={item.code}>
+                  <tr
+                    key={item.code}
+                    className="clickable-row"
+                    data-stock-code={item.code}
+                    onClick={() => onInspectStock(item)}
+                  >
                     <td>
                       <div className="stock-name-cell">
-                        <span className="stock-name">
-                          {item.name}{' '}
-                          {item.limit_pct >= 20 && <span className="board-tag">±20%</span>}
+                        <span className="stock-name-inline">
+                          <span className="stock-name">{item.name}</span>
+                          <SafetyBadge item={item} />
                         </span>
                         <span className="stock-sub num">
                           {item.code} · {item.sector} {item.sub_segment}
@@ -312,20 +432,39 @@ export function ConstituentsPanel({
                     <td className={`num ${dirClass(item.change_pct)}`} style={{ fontWeight: 700 }}>
                       {fmtSigned(item.change_pct, 2, '%')}
                     </td>
-                    <td className={`num ${dirClass(item.point_contribution)}`} style={{ fontWeight: 600 }}>
+                    <td
+                      className={`num ${dirClass(item.point_contribution)}`}
+                      style={{ fontWeight: 600 }}
+                    >
                       {fmtSigned(item.point_contribution, 2)}
                     </td>
-                    <td className="num">{fmtNum(item.current_weight, 2)}%</td>
                     {!compact && (
                       <>
+                        <td className="num" style={{ fontWeight: 700 }}>
+                          {item.safety_score !== undefined ? `${item.safety_score}` : '--'}
+                        </td>
+                        <td className="num">
+                          <span>{fmtNum(item.dividend_yield, 2)}%</span>
+                          {item.spread_30y !== undefined && item.spread_30y !== null && (
+                            <span
+                              className={item.spread_30y > 0 ? 'is-up' : 'is-down'}
+                              style={{ marginLeft: 4, fontSize: 11 }}
+                            >
+                              ({fmtSigned(item.spread_30y, 2, '%')})
+                            </span>
+                          )}
+                        </td>
                         <td className="num" style={{ color: 'var(--text-secondary)' }}>
-                          {item.purity}%
+                          {item.payout_ratio !== undefined && item.payout_ratio !== null
+                            ? `${fmtNum(item.payout_ratio, 0)}%`
+                            : '--'}
                         </td>
-                        <td className="num" style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
-                          {fmtNum(item.pe_ttm, 1)}x / {fmtNum(item.dividend_yield, 2)}%
-                        </td>
+                        <td className="num">{fmtNum(item.current_weight, 2)}%</td>
                       </>
                     )}
+                    <td style={{ paddingLeft: 2, paddingRight: 8, color: 'var(--text-muted)' }}>
+                      <ChevronRight size={14} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

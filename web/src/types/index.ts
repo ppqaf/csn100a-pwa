@@ -5,6 +5,20 @@ export type MainOverlayMode = 'MA' | 'BBI' | 'ENE' | 'NONE';
 export type EnePresetKey = 'index' | 'default';
 export type SubIndicatorKey = 'MACD' | 'RSI' | 'VOL' | 'ENE_DEV';
 export type AppTabKey = 'market' | 'constituents' | 'risk';
+export type SafetyLevel = 'safe' | 'warning' | 'danger';
+
+export interface BondYields {
+  cn10y: number;
+  cn30y: number;
+  date: string;
+  source: string;
+}
+
+export interface SafetyOverview {
+  safe: number;
+  warning: number;
+  danger: number;
+}
 
 export interface TrackStats {
   close: number;
@@ -179,6 +193,8 @@ export interface SummaryPayload {
   };
   sectors: SectorAttribution[];
   risk_audit: RiskAudit;
+  bond_yields?: BondYields;
+  safety_overview?: SafetyOverview;
   divisor_ledger: DivisorLedgerEntry[];
 }
 
@@ -231,6 +247,12 @@ export interface ConstituentItem {
   purity: number;
   pe_ttm: number;
   dividend_yield: number;
+  payout_ratio?: number | null;
+  spread_30y?: number | null;
+  safety_score?: number;
+  safety_level?: SafetyLevel;
+  safety_pass?: number;
+  safety_red?: number;
   turnover_yi: number;
   float_mcap_yi: number;
   is_suspended: boolean;
@@ -239,6 +261,73 @@ export interface ConstituentItem {
 export interface ConstituentsPayload {
   latest_trade_date: string;
   total: number;
+  bond_yields?: BondYields;
+  safety_overview?: SafetyOverview;
   sectors: SectorAttribution[];
   items: ConstituentItem[];
+}
+
+export interface SafetyFactor {
+  id: string;
+  title: string;
+  short_rule: string;
+  weight: number;
+  passed: boolean;
+  status: 'pass' | 'fail' | 'info';
+  badge: string;
+  reason: string;
+}
+
+export interface FraudFlag {
+  id: string;
+  title: string;
+  label: string;
+  triggered: boolean;
+  status: 'safe' | 'red' | 'info';
+  badge: string;
+  reason: string;
+}
+
+export interface BusinessLogic {
+  demand: string;
+  supply: string;
+  model: string;
+}
+
+export interface StockAuditDetail {
+  code: string;
+  report_label: string;
+  source: string;
+  score: number;
+  raw_score: number;
+  level: SafetyLevel;
+  verdict_pill: string;
+  verdict_title: string;
+  verdict_advice: string;
+  pass_count: number;
+  red_count: number;
+  roic: number | null;
+  roic_source: string | null;
+  wacc: number;
+  roic_spread: number | null;
+  wacc_basis: string;
+  dividend_yield: number;
+  ttm_dps: number;
+  payout_ratio: number | null;
+  payout_year: string | null;
+  cn30y_yield: number;
+  spread_30y: number;
+  spread_label: string;
+  factors: SafetyFactor[];
+  frauds: FraudFlag[];
+  business: BusinessLogic;
+  f10_url: string;
+}
+
+export interface AuditsPayload {
+  latest_trade_date: string;
+  updated_at: string;
+  bond_yields: BondYields;
+  safety_overview: SafetyOverview;
+  items: Record<string, StockAuditDetail>;
 }
