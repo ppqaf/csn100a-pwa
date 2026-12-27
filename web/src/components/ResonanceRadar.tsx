@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ChevronDown, ChevronUp, History, Radar } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronDown, History, Radar } from 'lucide-react';
 import type { FibAnalysis } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
+import { Collapsible } from './Motion';
 
 interface ResonanceRadarProps {
   fib: FibAnalysis;
@@ -68,8 +69,9 @@ export function ResonanceRadar({ fib }: ResonanceRadarProps) {
               id="btn-toggle-fib-ladder"
               className={`pill-btn ${showLadder ? 'active-gold' : ''}`}
               onClick={() => setShowLadder((v) => !v)}
+              aria-expanded={showLadder}
             >
-              关键点位 {showLadder ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              关键点位 <ChevronDown size={12} className={`chevron-rot ${showLadder ? 'is-open' : ''}`} />
             </button>
           )}
           {history_events.length > 0 && (
@@ -78,6 +80,7 @@ export function ResonanceRadar({ fib }: ResonanceRadarProps) {
               id="btn-toggle-alert-history"
               className={`pill-btn ${showHistory ? 'active' : ''}`}
               onClick={() => setShowHistory((v) => !v)}
+              aria-expanded={showHistory}
             >
               <History size={12} /> 历史({history_events.length})
             </button>
@@ -119,76 +122,82 @@ export function ResonanceRadar({ fib }: ResonanceRadarProps) {
         ))}
       </div>
 
-      {/* Auto ZigZag Fibonacci 5-Level Distance Ladder (Tap any row to expand/collapse full explanation) */}
-      {showLadder && swing.valid && (
-        <div className="fib-ladder">
-          <div className="fib-swing-caption">
-            <span>
-              <Activity size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-              主波段：{swing.direction_label}（{swing.start_date} {fmtNum(swing.start_price)} →{' '}
-              {swing.end_date} {fmtNum(swing.end_price)}）
-            </span>
-            <span className="num">振幅 {fmtNum(swing.amplitude_pct, 2)}%</span>
-          </div>
+      {/* Auto ZigZag Fibonacci 5-Level Distance Ladder (Smooth interruptible Collapsible) */}
+      {swing.valid && (
+        <Collapsible open={showLadder}>
+          <div className="fib-ladder">
+            <div className="fib-swing-caption">
+              <span>
+                <Activity size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                主波段：{swing.direction_label}（{swing.start_date} {fmtNum(swing.start_price)} →{' '}
+                {swing.end_date} {fmtNum(swing.end_price)}）
+              </span>
+              <span className="num">振幅 {fmtNum(swing.amplitude_pct, 2)}%</span>
+            </div>
 
-          {swing.levels.map((lv) => {
-            const isNearest = nearestLevel?.label === lv.label;
-            const isExpanded = expandedLevel === lv.label;
-            return (
-              <div
-                key={lv.label}
-                className={`fib-row-wrap ${lv.label === '61.8%' ? 'is-golden' : ''} ${isNearest ? 'is-nearest' : ''}`}
-              >
-                <button
-                  type="button"
-                  className="fib-row"
-                  onClick={() => setExpandedLevel((prev) => (prev === lv.label ? null : lv.label))}
-                  aria-expanded={isExpanded}
+            {swing.levels.map((lv) => {
+              const isNearest = nearestLevel?.label === lv.label;
+              const isExpanded = expandedLevel === lv.label;
+              return (
+                <div
+                  key={lv.label}
+                  className={`fib-row-wrap ${lv.label === '61.8%' ? 'is-golden' : ''} ${isNearest ? 'is-nearest' : ''}`}
                 >
-                  <span className="fib-ratio" style={{ color: lv.color }}>
-                    {lv.label}
-                  </span>
-                  <span className="num" style={{ fontWeight: 700, textAlign: 'left' }}>
-                    {fmtNum(lv.price, 2)}
-                  </span>
-                  <span className={`num ${dirClass(lv.distance_pct)}`} style={{ fontSize: 11, textAlign: 'right' }}>
-                    {fmtSigned(lv.distance_pct, 2, '%')}
-                  </span>
-                  <span className="fib-label-inline">
-                    <span>{lv.name}</span>
-                    {isNearest && <span className="nearest-tag">当前附近</span>}
-                  </span>
-                  <span className="fib-chevron">
-                    {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  </span>
-                </button>
-                {isExpanded && <div className="fib-expanded-tip">{lv.tip}</div>}
-              </div>
-            );
-          })}
-        </div>
+                  <button
+                    type="button"
+                    className="fib-row"
+                    onClick={() => setExpandedLevel((prev) => (prev === lv.label ? null : lv.label))}
+                    aria-expanded={isExpanded}
+                  >
+                    <span className="fib-ratio" style={{ color: lv.color }}>
+                      {lv.label}
+                    </span>
+                    <span className="num" style={{ fontWeight: 700, textAlign: 'left' }}>
+                      {fmtNum(lv.price, 2)}
+                    </span>
+                    <span className={`num ${dirClass(lv.distance_pct)}`} style={{ fontSize: 11, textAlign: 'right' }}>
+                      {fmtSigned(lv.distance_pct, 2, '%')}
+                    </span>
+                    <span className="fib-label-inline">
+                      <span>{lv.name}</span>
+                      {isNearest && <span className="nearest-tag">当前附近</span>}
+                    </span>
+                    <span className="fib-chevron">
+                      <ChevronDown size={13} className={`chevron-rot ${isExpanded ? 'is-open' : ''}`} />
+                    </span>
+                  </button>
+                  <Collapsible open={isExpanded}>
+                    <div className="fib-expanded-tip">{lv.tip}</div>
+                  </Collapsible>
+                </div>
+              );
+            })}
+          </div>
+        </Collapsible>
       )}
 
       {/* Historical Close-Confirmed Alert Log */}
-      {showHistory && history_events.length > 0 && (
-        <div className="alert-history" id="alert-history-list">
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
-            历史收盘确认预警（近180交易日）
-          </div>
-          {history_events.slice(0, 12).map((ev) => (
-            <div key={`${ev.trade_date}-${ev.rule_id}`} className="alert-row">
-              <div className="alert-row-top">
-                <span className="num" style={{ fontWeight: 700 }}>
-                  {ev.trade_date} · {ev.rule_name}
-                </span>
-                <span className={`status-badge ${ev.severity}`}>
-                  {ev.strength} ({fmtNum(ev.index_point, 2)})
-                </span>
-              </div>
-              <div className="alert-msg">{ev.message}</div>
+      {history_events.length > 0 && (
+        <Collapsible open={showHistory}>
+          <div className="alert-history" id="alert-history-list">
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
+              历史收盘确认预警（近180交易日）
             </div>
-          ))}
-        </div>
+            {history_events.slice(0, 12).map((ev) => (
+              <div key={`${ev.trade_date}-${ev.rule_id}`} className="alert-row">
+                <div className="alert-row-top">
+                  <span className="num" style={{ fontWeight: 700 }}>
+                    {ev.trade_date} · {ev.rule_name}
+                  </span>
+                  <span className={`status-badge ${ev.severity}`}>
+                    {ev.strength} ({fmtNum(ev.index_point, 2)})
+                  </span>
+                </div>
+                <div className="alert-msg">{ev.message}</div>
+              </div>
+            ))}
+          </div>
+        </Collapsible>
       )}
 
       <div className="disclaimer-note">

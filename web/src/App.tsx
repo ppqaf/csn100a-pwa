@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CandlestickChart, Layers, ShieldCheck } from 'lucide-react';
 import { ChartPanel } from './components/ChartPanel';
 import { ConstituentsPanel } from './components/ConstituentsPanel';
+import { useSlidingIndicator } from './components/Motion';
 import { QuoteHeader } from './components/QuoteHeader';
 import { ResonanceRadar } from './components/ResonanceRadar';
 import { RiskLedgerPanel } from './components/RiskLedgerPanel';
@@ -27,8 +28,20 @@ interface CachedBundle {
   audits: AuditsPayload | null;
 }
 
+interface ToastState {
+  id: number;
+  text: string;
+  visible: boolean;
+  tone: 'default' | 'error';
+}
+
 const CACHE_KEY = 'csn100a_bundle_v2';
 const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+const TAB_INDEX: Record<AppTabKey, number> = {
+  market: 0,
+  constituents: 1,
+  risk: 2,
+};
 
 async function fetchJson<T>(relativePath: string): Promise<T> {
   const bust = `t=${Date.now()}`;
@@ -47,11 +60,13 @@ export function App() {
   const [bundle, setBundle] = useState<CachedBundle | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [refreshDone, setRefreshDone] = useState<boolean>(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const [track, setTrack] = useState<TrackKey>(initialPrefs.track);
   const [period, setPeriod] = useState<PeriodKey>(initialPrefs.period);
   const [tab, setTab] = useState<AppTabKey>('market');
+  const [tabDir, setTabDir] = useState<-1 | 0 | 1>(0);
   const [selectedSector, setSelectedSector] = useState<string>('ALL');
   const [inspectedCode, setInspectedCode] = useState<string | null>(null);
   const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
@@ -60,19 +75,39 @@ export function App() {
   const manualThemeRef = useRef<boolean>(initialTheme.isManual);
   const bundleRef = useRef<CachedBundle | null>(null);
   const lastFetchAtRef = useRef<number>(0);
-  const toastTimerRef = useRef<number | null>(null);
+  const toastHideTimerRef = useRef<number | null>(null);
+  const toastUnmountTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef<number>(0);
+  const refreshDoneTimerRef = useRef<number | null>(null);
+  const themeTimerRef = useRef<number | null>(null);
+  const navInnerRef = useRef<HTMLDivElement | null>(null);
 
   bundleRef.current = bundle;
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+  const navIndicator = useSlidingIndicator(navInnerRef, '.nav-item.active', [tab, Boolean(bundle)]);
+
+  const showToast = useCallback((msg: string, tone: 'default' | 'error' = 'default') => {
+    if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
+    if (toastUnmountTimerRef.current) window.clearTimeout(toastUnmountTimerRef.current);
+
+    toastSeqRef.current += 1;
+    const id = toastSeqRef.current;
+    setToast({ id, text: msg, visible: true, tone });
+
+    toastHideTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur && cur.id === id ? { ...cur, visible: false } : cur));
+      toastUnmountTimerRef.current = window.setTimeout(() => {
+        setToast((cur) => (cur && cur.id === id ? null : cur));
+      }, 200);
+    }, 2200);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
+      if (toastUnmountTimerRef.current) window.clearTimeout(toastUnmountTimerRef.current);
+      if (refreshDoneTimerRef.current) window.clearTimeout(refreshDoneTimerRef.current);
+      if (themeTimerRef.current) window.clearTimeout(themeTimerRef.current);
     };
   }, []);
 
@@ -100,9 +135,15 @@ export function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
+  // Scroll hysteresis: prevents compact header jitter when hovering near threshold
   useEffect(() => {
     const onScroll = () => {
-      setScrolledPastHero(window.scrollY > 110);
+      const y = window.scrollY;
+      setScrolledPastHero((prev) => {
+        if (!prev && y > 128) return true;
+        if (prev && y < 72) return false;
+        return prev;
+      });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -111,6 +152,8 @@ export function App() {
   const loadNetworkData = useCallback(
     async (userTriggered = false) => {
       setRefreshing(true);
+      setRefreshDone(false);
+      if (refreshDoneTimerRef.current) window.clearTimeout(refreshDoneTimerRef.current);
       try {
         const [summary, klines, constituents, audits] = await Promise.all([
           fetchJson<SummaryPayload>('./data/summary.json'),
@@ -131,6 +174,8 @@ export function App() {
         setError(null);
 
         if (userTriggered) {
+          setRefreshDone(true);
+          refreshDoneTimerRef.current = window.setTimeout(() => setRefreshDone(false), 1000);
           showToast(
             changed
               ? `已更新至 ${summary.latest_trade_date} 收盘`
@@ -141,7 +186,7 @@ export function App() {
         if (!bundleRef.current) {
           setError(err instanceof Error ? err.message : '数据加载失败');
         } else if (userTriggered) {
-          showToast('当前网络不可用，展示本地缓存数据');
+          showToast('当前网络不可用，展示本地缓存数据', 'error');
         }
       } finally {
         setRefreshing(false);
@@ -182,14 +227,42 @@ export function App() {
 
   if (!bundle) {
     return (
-      <div className="loading-screen">
-        <strong style={{ fontSize: 16 }}>六张网100指数 (CSN100A)</strong>
-        <span>{error ? `加载失败：${error}` : '正在载入最新收盘数据与成分股排雷体检...'}</span>
-        {error && (
-          <button type="button" className="pill-btn active" onClick={() => loadNetworkData(true)}>
-            重试加载
-          </button>
-        )}
+      <div className="app-shell">
+        <div className="skeleton-shell" aria-busy={!error} aria-live="polite">
+          {error ? (
+            <div className="loading-error-card">
+              <strong>六张网100指数 (CSN100A)</strong>
+              <p>数据加载失败：{error}</p>
+              <button
+                type="button"
+                className="pill-btn active"
+                onClick={() => loadNetworkData(true)}
+              >
+                重试加载
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="skeleton-header">
+                <div className="skeleton-row">
+                  <div className="skel skel-title" />
+                  <div className="skel skel-chip" />
+                </div>
+                <div className="skel skel-pill" />
+                <div className="skeleton-hero">
+                  <div className="skel skel-big-num" />
+                  <div className="skeleton-grid-3">
+                    <div className="skel skel-cell" />
+                    <div className="skel skel-cell" />
+                    <div className="skel skel-cell" />
+                  </div>
+                </div>
+              </div>
+              <div className="skeleton-card skel-chart" />
+              <div className="skeleton-card skel-radar" />
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -218,6 +291,7 @@ export function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    setTabDir(TAB_INDEX[nextTab] > TAB_INDEX[tab] ? 1 : -1);
     setTab(nextTab);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
@@ -230,6 +304,12 @@ export function App() {
 
   const handleToggleTheme = () => {
     manualThemeRef.current = true;
+    const root = document.documentElement;
+    root.classList.add('theme-transitioning');
+    if (themeTimerRef.current) window.clearTimeout(themeTimerRef.current);
+    themeTimerRef.current = window.setTimeout(() => {
+      root.classList.remove('theme-transitioning');
+    }, 260);
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       saveManualTheme(next);
@@ -238,7 +318,7 @@ export function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell app-ready">
       <QuoteHeader
         summary={summary}
         track={track}
@@ -247,9 +327,11 @@ export function App() {
         onToggleTheme={handleToggleTheme}
         onRefresh={() => loadNetworkData(true)}
         refreshing={refreshing}
+        refreshDone={refreshDone}
         compact={isHeaderCompact}
         onExpandHeader={() => {
           if (tab !== 'market') {
+            setTabDir(-1);
             setTab('market');
           }
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -257,22 +339,46 @@ export function App() {
       />
 
       <main className="main-content">
-        {tab === 'market' && (
-          <>
-            <ChartPanel
-              indexName={summary.index_name}
-              activeStats={summary.tracks[track]}
-              bars={activeBars}
-              intraday5m={klines.intraday_5m}
-              prevClose={summary.tracks[track].prev_close}
-              track={track}
-              period={effectivePeriod}
-              onPeriodChange={setPeriod}
-              theme={theme}
-              fibSwing={activeFib.swing}
-              onNotify={showToast}
-            />
-            <ResonanceRadar fib={activeFib} />
+        <div
+          key={tab}
+          className={`tab-pane ${tabDir > 0 ? 'from-right' : tabDir < 0 ? 'from-left' : ''}`}
+        >
+          {tab === 'market' && (
+            <>
+              <ChartPanel
+                indexName={summary.index_name}
+                activeStats={summary.tracks[track]}
+                bars={activeBars}
+                intraday5m={klines.intraday_5m}
+                prevClose={summary.tracks[track].prev_close}
+                track={track}
+                period={effectivePeriod}
+                onPeriodChange={setPeriod}
+                theme={theme}
+                fibSwing={activeFib.swing}
+                onNotify={showToast}
+              />
+              <ResonanceRadar fib={activeFib} />
+              <ConstituentsPanel
+                sectors={summary.sectors}
+                items={constituents.items}
+                selectedSector={selectedSector}
+                onSelectSector={setSelectedSector}
+                onInspectStock={(item) => setInspectedCode(item.code)}
+                bondYields={summary.bond_yields ?? constituents.bond_yields}
+                safetyOverview={summary.safety_overview ?? constituents.safety_overview}
+                compact
+                onOpenFull={(sec) => {
+                  if (sec) setSelectedSector(sec);
+                  setTabDir(1);
+                  setTab('constituents');
+                  window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                }}
+              />
+            </>
+          )}
+
+          {tab === 'constituents' && (
             <ConstituentsPanel
               sectors={summary.sectors}
               items={constituents.items}
@@ -281,53 +387,44 @@ export function App() {
               onInspectStock={(item) => setInspectedCode(item.code)}
               bondYields={summary.bond_yields ?? constituents.bond_yields}
               safetyOverview={summary.safety_overview ?? constituents.safety_overview}
-              compact
-              onOpenFull={(sec) => {
-                if (sec) setSelectedSector(sec);
-                setTab('constituents');
-                window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-              }}
             />
-          </>
-        )}
+          )}
 
-        {tab === 'constituents' && (
-          <ConstituentsPanel
-            sectors={summary.sectors}
-            items={constituents.items}
-            selectedSector={selectedSector}
-            onSelectSector={setSelectedSector}
-            onInspectStock={(item) => setInspectedCode(item.code)}
-            bondYields={summary.bond_yields ?? constituents.bond_yields}
-            safetyOverview={summary.safety_overview ?? constituents.safety_overview}
-          />
-        )}
-
-        {tab === 'risk' && (
-          <RiskLedgerPanel
-            summary={summary}
-            activeTrack={track}
-            onSelectTrack={handleTrackChange}
-          />
-        )}
+          {tab === 'risk' && (
+            <RiskLedgerPanel
+              summary={summary}
+              activeTrack={track}
+              onSelectTrack={handleTrackChange}
+            />
+          )}
+        </div>
       </main>
 
-      {inspectedStock && (
-        <StockAuditDrawer
-          stock={inspectedStock}
-          audit={inspectedAudit}
-          onClose={() => setInspectedCode(null)}
-        />
-      )}
+      <StockAuditDrawer
+        stock={inspectedStock}
+        audit={inspectedAudit}
+        onClose={() => setInspectedCode(null)}
+      />
 
       {toast && (
-        <div className="toast-pill" role="status" aria-live="polite" id="app-toast">
-          {toast}
+        <div
+          key={toast.id}
+          className={`toast-pill ${toast.visible ? 'is-visible' : 'is-leaving'} ${toast.tone === 'error' ? 'is-error' : ''}`}
+          role="status"
+          aria-live="polite"
+          id="app-toast"
+        >
+          {toast.text}
         </div>
       )}
 
       <nav className="bottom-nav" aria-label="主导航">
-        <div className="bottom-nav-inner">
+        <div className="bottom-nav-inner" ref={navInnerRef}>
+          <span
+            className={`nav-active-pill ${navIndicator.animated ? 'is-animated' : ''}`}
+            style={navIndicator.style}
+            aria-hidden="true"
+          />
           <button
             type="button"
             id="nav-market"

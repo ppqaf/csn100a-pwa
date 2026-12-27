@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
+import { BookOpen, CheckCircle2, ChevronDown, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
 import type { SummaryPayload, TrackKey } from '../types';
 import { dirClass, fmtNum, fmtSigned, fmtUtcToBeijing } from '../utils/format';
 import { isStandalonePwa, ledgerTrackLabel } from '../utils/prefs';
+import { Collapsible } from './Motion';
 
 interface RiskLedgerPanelProps {
   summary: SummaryPayload;
@@ -127,7 +128,7 @@ export function RiskLedgerPanel({ summary, activeTrack, onSelectTrack }: RiskLed
                       <div className="stock-name-cell">
                         <span className="stock-name">
                           {row.label}{' '}
-                          {isActive && <span className="board-tag">当前</span>}
+                          {isActive && <span className="board-tag chip-enter">当前</span>}
                         </span>
                         <span className="stock-sub">{row.sub}</span>
                       </div>
@@ -209,13 +210,14 @@ export function RiskLedgerPanel({ summary, activeTrack, onSelectTrack }: RiskLed
                 type="button"
                 className="pill-btn"
                 onClick={() => setShowInstallGuide((v) => !v)}
+                aria-expanded={showInstallGuide}
               >
-                说明 {showInstallGuide ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                说明 <ChevronDown size={12} className={`chevron-rot ${showInstallGuide ? 'is-open' : ''}`} />
               </button>
             )}
           </div>
         </div>
-        {showInstallGuide && (
+        <Collapsible open={showInstallGuide}>
           <ol className="guide-steps">
             <li>
               <span className="step-num">1</span>
@@ -230,7 +232,7 @@ export function RiskLedgerPanel({ summary, activeTrack, onSelectTrack }: RiskLed
               <span>每个交易日 15:18 云端自动更新当日收盘、分红除权与 5 分钟分时，打开即看。</span>
             </li>
           </ol>
-        )}
+        </Collapsible>
       </section>
     </div>
   );

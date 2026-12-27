@@ -1,6 +1,6 @@
 /* CSN100A Six-Network 100 Index · iPhone PWA Design System
  * Dark Pro Slate (#0F172A) default + Eastmoney Classic Light toggle
- * Strict tabular numerals, iOS safe-area insets, zero decorative clutter.
+ * Unified Apple-grade motion grammar, strict tabular numerals, iOS safe-area insets.
  */
 
 :root {
@@ -14,11 +14,26 @@
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Unified Motion Language — one curve & rhythm vocabulary across the whole app */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --dur-press: 100ms;
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-sheet: 320ms;
+  --dur-sheet-exit: 220ms;
+  --dur-data: 300ms;
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-canvas: #0f172a;
   --bg-surface: #151f32;
+  --bg-glass: rgba(21, 31, 50, 0.86);
   --bg-elevated: #1c2840;
   --bg-hover: #24334f;
   --border-subtle: rgba(148, 163, 184, 0.14);
@@ -43,12 +58,14 @@
   --ok: #10b981;
   --ok-bg: rgba(16, 185, 129, 0.14);
 
-  --shadow-sticky: 0 4px 16px rgba(2, 6, 23, 0.45);
+  --shadow-sticky: 0 4px 16px rgba(2, 6, 23, 0.42);
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg-canvas: #f2f4f8;
   --bg-surface: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.88);
   --bg-elevated: #f8fafc;
   --bg-hover: #eef2f7;
   --border-subtle: #e5e9f0;
@@ -73,7 +90,12 @@
   --ok: #059669;
   --ok-bg: rgba(5, 150, 105, 0.1);
 
-  --shadow-sticky: 0 2px 10px rgba(15, 23, 42, 0.06);
+  --shadow-sticky: 0 2px 12px rgba(15, 23, 42, 0.06);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 *,
@@ -81,6 +103,24 @@
 *::after {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Scoped theme cross-fade: applied for 260ms only when toggling Dark <-> Light */
+html.theme-transitioning,
+html.theme-transitioning * {
+  transition:
+    background-color 240ms var(--ease-in-out),
+    color 200ms var(--ease-in-out),
+    border-color 240ms var(--ease-in-out),
+    box-shadow 240ms var(--ease-in-out) !important;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 html,
@@ -115,15 +155,35 @@ body {
   padding-bottom: calc(64px + var(--safe-bottom));
 }
 
+.app-ready {
+  animation: app-fade-in var(--dur-base) var(--ease-out);
+}
+
+@keyframes app-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Sticky Top Quote Header */
 .quote-header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--bg-surface);
+  background: var(--bg-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border-subtle);
   padding: calc(8px + var(--safe-top)) 14px 10px;
   box-shadow: var(--shadow-sticky);
+}
+
+.quote-header.is-compact {
+  animation: header-compact-in var(--dur-fast) var(--ease-out);
+}
+
+@keyframes header-compact-in {
+  from { opacity: 0.72; transform: translate3d(0, -4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .header-top-row {
@@ -186,16 +246,33 @@ body {
   background: var(--bg-elevated);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-in-out),
+    border-color var(--dur-fast) var(--ease-in-out),
+    color var(--dur-fast) var(--ease-in-out);
 }
 
-.icon-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
-/* Track Selector Capsule (Price / TR / EW) */
+.icon-btn:active {
+  transform: scale(0.91);
+}
+
+.icon-btn.is-done {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+/* Track Selector Capsule (iOS UISegmentedControl gliding thumb) */
 .track-switch {
+  position: relative;
   display: inline-flex;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -204,7 +281,27 @@ body {
   margin-bottom: 8px;
 }
 
+.track-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+}
+
+.track-thumb.is-animated {
+  transition:
+    transform var(--dur-base) var(--ease-spring),
+    width var(--dur-base) var(--ease-spring);
+}
+
 .track-btn {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -213,11 +310,16 @@ body {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    color var(--dur-fast) var(--ease-in-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.track-btn:active {
+  transform: scale(0.95);
 }
 
 .track-btn.active {
-  background: var(--accent);
   color: #0b1120;
 }
 
@@ -239,6 +341,7 @@ body {
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.025em;
+  transition: color var(--dur-fast) var(--ease-in-out);
 }
 
 .quote-delta {
@@ -248,6 +351,7 @@ body {
   font-size: 13px;
   font-weight: 600;
   margin-top: 3px;
+  transition: color var(--dur-fast) var(--ease-in-out);
 }
 
 .quote-metrics {
@@ -316,18 +420,42 @@ body {
   color: var(--text-muted);
 }
 
-/* Main Content Area */
+/* Main Content Area & Directional Tab Pane */
 .main-content {
   flex: 1;
+  padding: 10px 10px 16px;
+}
+
+.tab-pane {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 10px 16px;
+  will-change: transform, opacity;
+}
+
+.tab-pane.from-right {
+  animation: tab-in-right 190ms var(--ease-out);
+}
+
+.tab-pane.from-left {
+  animation: tab-in-left 190ms var(--ease-out);
+}
+
+@keyframes tab-in-right {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tab-in-left {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @media (min-width: 640px) {
   .main-content {
     padding: 14px 16px 20px;
+  }
+  .tab-pane {
     gap: 14px;
   }
 }
@@ -357,7 +485,7 @@ body {
   gap: 6px;
 }
 
-/* Chart Toolbar & Controls */
+/* Chart Toolbar & Gliding Period Indicator */
 .chart-period-bar {
   display: flex;
   align-items: center;
@@ -368,9 +496,28 @@ body {
 }
 
 .period-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.period-indicator {
+  position: absolute;
+  left: 0;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform, width;
+}
+
+.period-indicator.is-animated {
+  transition:
+    transform var(--dur-base) var(--ease-spring),
+    width var(--dur-base) var(--ease-spring);
 }
 
 .period-tab {
@@ -383,22 +530,26 @@ body {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-in-out),
+    background-color var(--dur-fast) var(--ease-in-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .period-tab:hover:not(.active) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+}
+
+.period-tab:active {
+  transform: scale(0.95);
 }
 
 .period-tab.active {
   color: var(--text-primary);
   background: var(--bg-elevated);
-}
-
-.period-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 25%;
-  right: 25%;
-  bottom: 1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
 }
 
 .overlay-bar {
@@ -429,7 +580,22 @@ body {
   border-radius: var(--radius-pill);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-in-out),
+    border-color var(--dur-fast) var(--ease-in-out),
+    color var(--dur-fast) var(--ease-in-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pill-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+}
+
+.pill-btn:active {
+  transform: scale(0.95);
 }
 
 .pill-btn.active {
@@ -492,7 +658,11 @@ body {
   justify-content: center;
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(2, 6, 23, 0.35);
-  transition: transform 0.14s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-in-out),
+    border-color var(--dur-fast) var(--ease-in-out),
+    color var(--dur-fast) var(--ease-in-out);
 }
 
 [data-theme="light"] .chart-fullscreen-btn {
@@ -501,13 +671,15 @@ body {
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
 }
 
-.chart-fullscreen-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .chart-fullscreen-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
 }
 
 .chart-fullscreen-btn:active {
-  transform: scale(0.93);
+  transform: scale(0.91);
 }
 
 .chart-fullscreen-btn.is-intraday {
@@ -528,6 +700,12 @@ body {
   flex-direction: column;
   background: var(--bg-surface);
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  animation: fs-panel-in 200ms var(--ease-spring);
+}
+
+@keyframes fs-panel-in {
+  from { opacity: 0.7; }
+  to { opacity: 1; }
 }
 
 /* Auto 90deg Clockwise Landscape Rotation for Portrait-Locked iPhone */
@@ -911,12 +1089,24 @@ body {
   cursor: pointer;
   padding: 6px 6px;
   border-radius: var(--radius-sm);
-  transition: background-color 0.15s ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-in-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
-.sector-row:hover,
+@media (hover: hover) and (pointer: fine) {
+  .sector-row:hover {
+    background: var(--bg-elevated);
+  }
+}
+
 .sector-row.selected {
   background: var(--bg-elevated);
+}
+
+.sector-row:active {
+  background: var(--bg-hover);
+  transform: scale(0.992);
 }
 
 .sector-label {
@@ -943,9 +1133,14 @@ body {
 }
 
 .sector-bar-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
-  transition: width 0.25s ease;
+  transform-origin: left center;
+  will-change: transform;
+  transition:
+    transform var(--dur-data) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-in-out);
 }
 
 /* Constituents Table */
@@ -986,6 +1181,9 @@ body {
   padding: 7px 32px 7px 30px;
   font-size: 13px;
   outline: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-in-out),
+    background-color var(--dur-fast) var(--ease-in-out);
 }
 
 .search-input:focus {
@@ -1005,6 +1203,23 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  opacity: 0;
+  transform: scale(0.65);
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring),
+    background-color var(--dur-fast) var(--ease-in-out);
+}
+
+.search-clear-btn.is-shown {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.search-clear-btn.is-shown:active {
+  transform: scale(0.88);
 }
 
 .chip-scroll {
@@ -1066,10 +1281,22 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  transition: color var(--dur-fast) var(--ease-in-out);
 }
 
 .th-sort.active {
   color: var(--accent);
+}
+
+.sort-arrow {
+  vertical-align: -1px;
+  margin-left: 2px;
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.sort-arrow.is-asc {
+  transform: rotate(180deg);
 }
 
 .stock-table td {
@@ -1115,14 +1342,20 @@ body {
   font-size: 13px;
 }
 
-/* Clickable Scheme Rows */
+/* Clickable Scheme & Constituent Rows */
 .clickable-row {
   cursor: pointer;
-  transition: background-color 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-in-out);
 }
 
-.clickable-row:hover {
-  background: var(--bg-elevated);
+@media (hover: hover) and (pointer: fine) {
+  .clickable-row:hover {
+    background: var(--bg-elevated);
+  }
+}
+
+.clickable-row:active {
+  background: var(--bg-hover);
 }
 
 .clickable-row.is-active-row {
@@ -1336,12 +1569,12 @@ body {
   border-color: var(--danger);
 }
 
-/* Non-intrusive bottom toast feedback */
+/* Non-intrusive bottom toast feedback (enter + exit) */
 .toast-pill {
   position: fixed;
   left: 50%;
   bottom: calc(68px + var(--safe-bottom));
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0) scale(1);
   z-index: 260;
   background: rgba(15, 23, 42, 0.92);
   color: #f8fafc;
@@ -1354,9 +1587,23 @@ body {
   max-width: calc(100vw - 28px);
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   pointer-events: none;
-  animation: toast-fade-in 0.16s ease-out;
+  animation: toast-in 190ms var(--ease-spring);
+  transition:
+    opacity var(--dur-fast) var(--ease-exit),
+    transform var(--dur-fast) var(--ease-exit);
+}
+
+.toast-pill.is-error {
+  border-color: rgba(244, 63, 94, 0.55);
+}
+
+.toast-pill.is-leaving {
+  opacity: 0;
+  transform: translate3d(-50%, 6px, 0) scale(0.96);
 }
 
 [data-theme="light"] .toast-pill {
@@ -1364,24 +1611,27 @@ body {
   color: #ffffff;
 }
 
-@keyframes toast-fade-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
 }
 
-/* Bottom Navigation Bar (iOS Tab Bar Style) */
+/* Bottom Navigation Bar (Frosted iOS Tab Bar with Gliding Active Pill) */
 .bottom-nav {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 50;
-  background: var(--bg-surface);
+  background: var(--bg-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid var(--border-subtle);
-  padding: 6px 10px calc(6px + var(--safe-bottom));
+  padding: 5px 10px calc(5px + var(--safe-bottom));
 }
 
 .bottom-nav-inner {
+  position: relative;
   max-width: 960px;
   margin: 0 auto;
   display: grid;
@@ -1389,7 +1639,27 @@ body {
   gap: 6px;
 }
 
+.nav-active-pill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent-bg);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+}
+
+.nav-active-pill.is-animated {
+  transition:
+    transform var(--dur-base) var(--ease-spring),
+    width var(--dur-base) var(--ease-spring);
+}
+
 .nav-item {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -1397,26 +1667,106 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 4px 0;
+  gap: 2px;
+  padding: 5px 0;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  transition:
+    color var(--dur-fast) var(--ease-in-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.nav-item svg {
+  transition: transform var(--dur-base) var(--ease-spring);
 }
 
 .nav-item.active {
   color: var(--accent);
 }
 
-/* Loading Skeleton */
-.loading-screen {
-  min-height: 100dvh;
+.nav-item.active svg {
+  transform: translate3d(0, -1px, 0) scale(1.06);
+}
+
+.nav-item:active {
+  transform: scale(0.93);
+}
+
+/* Calm Skeleton Loading Screen */
+.skeleton-shell {
+  padding: calc(12px + var(--safe-top)) 12px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skeleton-header,
+.skeleton-card,
+.loading-error-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+}
+
+.skeleton-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.skeleton-hero {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+
+.skeleton-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.skel {
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  animation: skel-pulse 1.5s var(--ease-in-out) infinite;
+}
+
+.skel-title { width: 140px; height: 20px; }
+.skel-chip { width: 88px; height: 22px; border-radius: var(--radius-pill); }
+.skel-pill { width: 176px; height: 26px; border-radius: var(--radius-pill); }
+.skel-big-num { width: 104px; height: 42px; }
+.skel-cell { height: 32px; }
+.skel-chart { height: 360px; }
+.skel-radar { height: 150px; }
+
+@keyframes skel-pulse {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.94; }
+}
+
+.loading-error-card {
+  margin-top: 24vh;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  text-align: center;
+  gap: 10px;
+}
+
+.loading-error-card p {
+  margin: 0;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
@@ -1426,7 +1776,88 @@ body {
 }
 
 .spin {
-  animation: spin 0.9s linear infinite;
+  animation: spin 0.85s linear infinite;
+}
+
+/* Reusable Micro-Motion Primitives */
+.collapse-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.collapse-shell.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.chevron-rot {
+  flex-shrink: 0;
+  transition: transform var(--dur-base) var(--ease-spring);
+}
+
+.chevron-rot.is-open {
+  transform: rotate(180deg);
+}
+
+.rotate-icon {
+  transition: transform var(--dur-base) var(--ease-spring);
+}
+
+.rotate-icon.is-rotated {
+  transform: rotate(90deg);
+}
+
+.icon-morph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: icon-pop 200ms var(--ease-spring);
+}
+
+.icon-morph.is-ok {
+  color: var(--ok);
+}
+
+@keyframes icon-pop {
+  from { opacity: 0; transform: scale(0.72) rotate(-18deg); }
+  to { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+.chip-enter {
+  animation: chip-in var(--dur-fast) var(--ease-spring);
+}
+
+@keyframes chip-in {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.code-swap {
+  animation: code-fade var(--dur-fast) var(--ease-out);
+}
+
+@keyframes code-fade {
+  from { opacity: 0; transform: translate3d(0, 2px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.confirm-arm {
+  animation: arm-pulse 220ms var(--ease-spring);
+}
+
+@keyframes arm-pulse {
+  0% { transform: scale(0.95); }
+  60% { transform: scale(1.03); }
+  100% { transform: scale(1); }
 }
 
 /* Safety Pills & Filter Chips */
@@ -1470,18 +1901,31 @@ body {
   border-color: var(--ok);
 }
 
-/* Stock Safety Audit Drawer (Mobile Bottom Sheet -> Desktop Centered Modal) */
+/* Stock Safety Audit Drawer (iOS Swipeable Bottom Sheet -> Desktop Centered Modal) */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 240;
-  background: rgba(2, 6, 23, 0.62);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(2, 6, 23, 0.56);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: drawer-backdrop-in 0.16s ease-out;
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity var(--dur-sheet-exit) var(--ease-out);
+}
+
+[data-theme="light"] .drawer-backdrop {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+.drawer-backdrop.is-open {
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.drawer-backdrop.is-closed {
+  pointer-events: none;
 }
 
 @media (min-width: 640px) {
@@ -1491,23 +1935,36 @@ body {
   }
 }
 
-@keyframes drawer-backdrop-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 .audit-drawer {
   width: 100%;
   max-width: 620px;
   max-height: 90dvh;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-strong);
-  border-radius: 18px 18px 0 0;
+  border-radius: 20px 20px 0 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 -10px 36px rgba(2, 6, 23, 0.45);
-  animation: drawer-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  contain: layout style paint;
+  box-shadow: 0 -10px 38px rgba(2, 6, 23, 0.45);
+  transform: translate3d(0, 100%, 0);
+  opacity: 0.96;
+  will-change: transform, opacity;
+  transition:
+    transform var(--dur-sheet-exit) var(--ease-exit),
+    opacity var(--dur-sheet-exit) var(--ease-exit);
+}
+
+.audit-drawer.is-open {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition:
+    transform var(--dur-sheet) var(--ease-spring),
+    opacity var(--dur-base) var(--ease-out);
+}
+
+.audit-drawer.is-dragging {
+  transition: none !important;
 }
 
 @media (min-width: 640px) {
@@ -1516,23 +1973,57 @@ body {
     border-radius: 16px;
     max-height: 86dvh;
     box-shadow: 0 20px 56px rgba(2, 6, 23, 0.5);
+    transform: translate3d(0, 14px, 0) scale(0.96);
+    opacity: 0;
+  }
+
+  .audit-drawer.is-open {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
   }
 }
 
-@keyframes drawer-sheet-up {
-  from { opacity: 0.4; transform: translateY(24px); }
-  to { opacity: 1; transform: translateY(0); }
+.sheet-grabber-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 7px 0 4px;
+  touch-action: none;
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+@media (min-width: 640px) {
+  .sheet-grabber-wrap {
+    display: none;
+  }
 }
 
 .audit-drawer-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 14px 12px 16px;
+  flex-direction: column;
+  padding: 0 14px 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   flex-shrink: 0;
+  touch-action: none;
+}
+
+@media (min-width: 640px) {
+  .audit-drawer-head {
+    padding-top: 14px;
+  }
+}
+
+.audit-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .audit-head-left {
@@ -1578,6 +2069,7 @@ body {
 .audit-drawer-body {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 12px 14px calc(20px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
@@ -1593,6 +2085,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  transition:
+    border-color var(--dur-base) var(--ease-in-out),
+    background-color var(--dur-base) var(--ease-in-out);
 }
 
 .audit-verdict-card.is-safe {
@@ -1679,8 +2174,10 @@ body {
   white-space: nowrap;
 }
 
-.f10-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .f10-link:hover {
+    text-decoration: underline;
+  }
 }
 
 /* 2x2 Key Metrics Strip (Dividend, Payout, 30Y Spread, ROIC vs WACC) */
@@ -1703,14 +2200,35 @@ body {
   font-family: inherit;
 }
 
-.audit-kpi-card.is-clickable {
-  cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+.kpi-label-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
 }
 
-.audit-kpi-card.is-clickable:hover {
+.audit-kpi-card.is-clickable {
+  cursor: pointer;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-in-out),
+    background-color var(--dur-fast) var(--ease-in-out);
+}
+
+.audit-kpi-card.is-clickable.is-expanded {
   border-color: var(--accent);
-  background: var(--bg-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .audit-kpi-card.is-clickable:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+  }
+}
+
+.audit-kpi-card.is-clickable:active {
+  transform: scale(0.975);
 }
 
 .audit-kpi-val {
@@ -1726,6 +2244,21 @@ body {
   color: var(--text-muted);
 }
 
+.wacc-collapse {
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    margin-top var(--dur-base) var(--ease-out);
+}
+
+.wacc-collapse.is-open {
+  margin-top: -6px;
+}
+
+.wacc-collapse:not(.is-open) {
+  margin-top: -14px;
+}
+
 .audit-wacc-note {
   font-size: 11.5px;
   line-height: 1.55;
@@ -1735,7 +2268,6 @@ body {
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
-  margin-top: -6px;
 }
 
 /* Sections (Business Logic, Fraud Flags, 6 Factors) */
@@ -1811,6 +2343,9 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;
+  transition:
+    border-color var(--dur-base) var(--ease-in-out),
+    background-color var(--dur-base) var(--ease-in-out);
 }
 
 .check-item.is-danger {
@@ -1827,13 +2362,40 @@ body {
   align-items: center;
 }
 
-.check-item-row input[type="checkbox"] {
-  margin: 0 0 0 10px;
+/* Smoothly slide simulation checkboxes in/out without jarring text jump */
+.sim-check-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: scale(0.8);
+  transition:
+    width var(--dur-base) var(--ease-spring),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-base) var(--ease-spring);
+  flex-shrink: 0;
+}
+
+.sim-check-slot.is-shown {
+  width: 28px;
+  opacity: 1;
+  transform: scale(1);
+}
+
+.sim-check-slot input[type="checkbox"] {
+  margin: 0 2px 0 10px;
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.check-item-btn,
+.fib-row {
+  transition: background-color var(--dur-fast) var(--ease-in-out);
 }
 
 .check-item-btn {
@@ -1850,6 +2412,11 @@ body {
   gap: 8px;
   cursor: pointer;
   text-align: left;
+}
+
+.check-item-btn:active,
+.fib-row:active {
+  background: var(--bg-hover);
 }
 
 .check-item-title {
@@ -1897,3 +2464,25 @@ body {
   border-top: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
+
+/* Strict Respect for OS "Reduce Motion" Preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skel {
+    animation: none !important;
+    opacity: 0.72;
+  }
+
+  .spin {
+    animation: spin 1.8s linear infinite !important;
+  }
+}
+

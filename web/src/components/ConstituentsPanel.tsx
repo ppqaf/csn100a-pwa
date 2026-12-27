@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowDown, BarChart3, ChevronRight, Search, ShieldCheck, X } from 'lucide-react';
 import type { BondYields, ConstituentItem, SafetyLevel, SafetyOverview, SectorAttribution } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 
@@ -102,10 +102,11 @@ export function ConstituentsPanel({
 
   const renderSortIcon = (key: SortKey) => {
     if (sortBy !== key) return null;
-    return sortDir === 'desc' ? (
-      <ArrowDown size={11} style={{ verticalAlign: '-1px', marginLeft: 2 }} />
-    ) : (
-      <ArrowUp size={11} style={{ verticalAlign: '-1px', marginLeft: 2 }} />
+    return (
+      <ArrowDown
+        size={11}
+        className={`sort-arrow ${sortDir === 'asc' ? 'is-asc' : ''}`}
+      />
     );
   };
 
@@ -123,7 +124,7 @@ export function ConstituentsPanel({
           ) : selectedSector !== 'ALL' ? (
             <button
               type="button"
-              className="pill-btn active"
+              className="pill-btn active chip-enter"
               onClick={() => onSelectSector('ALL')}
             >
               显示全部 ({selectedSector} ✕)
@@ -135,7 +136,7 @@ export function ConstituentsPanel({
 
         <div className="sector-list">
           {sectors.map((sec) => {
-            const widthPct = Math.max((Math.abs(sec.point_contribution) / maxAbsContrib) * 100, 3);
+            const scale = Math.max(Math.abs(sec.point_contribution) / maxAbsContrib, 0.03);
             const isUp = sec.point_contribution >= 0;
             const isSelected = !compact && selectedSector === sec.sector;
             return (
@@ -175,7 +176,7 @@ export function ConstituentsPanel({
                   <div
                     className="sector-bar-fill"
                     style={{
-                      width: `${widthPct}%`,
+                      transform: `scaleX(${Math.min(1, scale)})`,
                       backgroundColor: isUp ? 'var(--up)' : 'var(--down)',
                     }}
                   />
@@ -236,16 +237,16 @@ export function ConstituentsPanel({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-                {query && (
-                  <button
-                    type="button"
-                    className="search-clear-btn"
-                    onClick={() => setQuery('')}
-                    aria-label="清空搜索"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className={`search-clear-btn ${query ? 'is-shown' : ''}`}
+                  onClick={() => setQuery('')}
+                  aria-label="清空搜索"
+                  aria-hidden={!query}
+                  tabIndex={query ? 0 : -1}
+                >
+                  <X size={13} />
+                </button>
               </div>
             </div>
 

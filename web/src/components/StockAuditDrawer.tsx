@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   Briefcase,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   ExternalLink,
   RotateCcw,
   ShieldAlert,
@@ -15,22 +14,99 @@ import {
 } from 'lucide-react';
 import type { ConstituentItem, StockAuditDetail } from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
+import { AnimatedNumber, Collapsible, usePrefersReducedMotion } from './Motion';
 
 interface StockAuditDrawerProps {
-  stock: ConstituentItem;
+  stock: ConstituentItem | null;
   audit: StockAuditDetail | null;
   onClose: () => void;
 }
 
+const SHEET_EXIT_MS = 220;
+
 export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProps) {
+  const reducedMotion = usePrefersReducedMotion();
+
+  // Keep last opened stock/audit mounted during smooth exit animation (interruptible!)
+  const [renderedStock, setRenderedStock] = useState<ConstituentItem | null>(stock);
+  const [renderedAudit, setRenderedAudit] = useState<StockAuditDetail | null>(audit);
+  const [isOpen, setIsOpen] = useState<boolean>(false);
+
   const [simulateMode, setSimulateMode] = useState(false);
   const [factorOverrides, setFactorOverrides] = useState<Record<string, boolean>>({});
   const [fraudOverrides, setFraudOverrides] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showWaccBasis, setShowWaccBasis] = useState(false);
 
+  // Direct-manipulation touch drag state (1:1 finger tracking on mobile bottom sheet)
+  const [dragY, setDragY] = useState<number>(0);
+  const [dragging, setDragging] = useState<boolean>(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
+  const dragLastYRef = useRef<number>(0);
+  const dragLastTimeRef = useRef<number>(0);
+  const dragVelocityRef = useRef<number>(0);
+  const dragFromBodyRef = useRef<boolean>(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const openRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (openRafRef.current) {
+      cancelAnimationFrame(openRafRef.current);
+      openRafRef.current = null;
+    }
+
+    if (stock) {
+      setRenderedStock(stock);
+      setRenderedAudit(audit);
+      setDragY(0);
+      setDragging(false);
+      if (reducedMotion) {
+        setIsOpen(true);
+      } else {
+        // Ensure browser paints initial off-screen frame before transitioning to open
+        openRafRef.current = requestAnimationFrame(() => {
+          openRafRef.current = requestAnimationFrame(() => {
+            setIsOpen(true);
+          });
+        });
+      }
+    } else if (renderedStock) {
+      setIsOpen(false);
+      setDragging(false);
+      if (reducedMotion) {
+        setRenderedStock(null);
+        setRenderedAudit(null);
+        setDragY(0);
+      } else {
+        closeTimerRef.current = window.setTimeout(() => {
+          setRenderedStock(null);
+          setRenderedAudit(null);
+          setDragY(0);
+        }, SHEET_EXIT_MS);
+      }
+    }
+
+    return () => {
+      if (openRafRef.current) cancelAnimationFrame(openRafRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stock, audit, reducedMotion]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      if (openRafRef.current) cancelAnimationFrame(openRafRef.current);
+    };
+  }, []);
+
   // Reset overrides when switching stocks, and auto-expand any failed factors or triggered red flags
   useEffect(() => {
+    if (!stock) return;
     setSimulateMode(false);
     setFactorOverrides({});
     setFraudOverrides({});
@@ -45,10 +121,14 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
       });
       setExpandedIds(autoOpen);
     }
-  }, [stock.code, audit]);
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [stock?.code, audit]);
 
-  // Lock background page scroll & close cleanly on ESC
+  // Lock background page scroll & close cleanly on ESC while open
   useEffect(() => {
+    if (!renderedStock) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
@@ -59,20 +139,76 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onClose]);
+  }, [renderedStock, onClose]);
+
+  const isMobileSheet = () => typeof window !== 'undefined' && window.innerWidth < 640;
+
+  const beginDrag = useCallback((clientY: number, fromBody: boolean) => {
+    if (!isMobileSheet()) return;
+    if (fromBody && bodyRef.current && bodyRef.current.scrollTop > 1) return;
+    dragStartYRef.current = clientY;
+    dragLastYRef.current = clientY;
+    dragLastTimeRef.current = performance.now();
+    dragVelocityRef.current = 0;
+    dragFromBodyRef.current = fromBody;
+  }, []);
+
+  const moveDrag = useCallback((clientY: number, preventDefault?: () => void) => {
+    if (dragStartYRef.current === null) return;
+    const rawDy = clientY - dragStartYRef.current;
+
+    // If drag began inside scroll body and user scrolls upward, let native scrolling take over
+    if (dragFromBodyRef.current && rawDy < 0 && !dragging) {
+      dragStartYRef.current = null;
+      return;
+    }
+    if (dragFromBodyRef.current && rawDy <= 6 && !dragging) {
+      return;
+    }
+
+    const now = performance.now();
+    const dt = Math.max(now - dragLastTimeRef.current, 1);
+    dragVelocityRef.current = (clientY - dragLastYRef.current) / dt;
+    dragLastYRef.current = clientY;
+    dragLastTimeRef.current = now;
+
+    if (!dragging) setDragging(true);
+    if (rawDy > 0) {
+      preventDefault?.();
+      setDragY(rawDy);
+    } else {
+      // Subtle Apple rubber-band resistance when pulling upward
+      const damped = -Math.min(18, Math.pow(-rawDy, 0.72) * 0.45);
+      setDragY(damped);
+    }
+  }, [dragging]);
+
+  const endDrag = useCallback(() => {
+    if (dragStartYRef.current === null) return;
+    dragStartYRef.current = null;
+    if (!dragging) return;
+    setDragging(false);
+
+    if (dragY > 110 || (dragY > 36 && dragVelocityRef.current > 0.55)) {
+      // Dismiss cleanly from current dragged position
+      onClose();
+    } else {
+      // Spring smoothly back to rest
+      setDragY(0);
+    }
+  }, [dragging, dragY, onClose]);
 
   const hasOverrides =
     Object.keys(factorOverrides).length > 0 || Object.keys(fraudOverrides).length > 0;
 
-  // Live recalculated verdict (matches system verdict 1:1 unless user simulates overrides)
   const computed = useMemo(() => {
-    if (!audit) return null;
+    if (!renderedAudit) return null;
 
-    const effFactors = audit.factors.map((f) => ({
+    const effFactors = renderedAudit.factors.map((f) => ({
       ...f,
       effPassed: f.id in factorOverrides ? factorOverrides[f.id] : f.passed,
     }));
-    const effFrauds = audit.frauds.map((f) => ({
+    const effFrauds = renderedAudit.frauds.map((f) => ({
       ...f,
       effTriggered: f.id in fraudOverrides ? fraudOverrides[f.id] : f.triggered,
     }));
@@ -82,13 +218,13 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
     const missed = effFactors.filter((f) => !f.effPassed).map((f) => f.title);
     const triggeredLabels = effFrauds.filter((f) => f.effTriggered).map((f) => f.label);
     const redCount = triggeredLabels.length;
-    const sp = audit.roic_spread;
+    const sp = renderedAudit.roic_spread;
 
     let score = rawScore;
     let level: 'safe' | 'warning' | 'danger' = 'safe';
     let pill = '安全过关 · 质地扎实';
     let title = '基本面六要素达标且无造假红灯';
-    let advice = audit.verdict_advice;
+    let advice = renderedAudit.verdict_advice;
 
     if (redCount > 0) {
       score = 0;
@@ -107,7 +243,7 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
       level = 'warning';
       pill = '基本面尚可 · 回报打平';
       title = '财报稳健但赚钱效率仅与成本打平';
-      advice = `得分 ${rawScore}/100，无造假红灯，但${audit.roic_source ?? '回报率'}与资金成本基本打平（差值 ${fmtSigned(sp, 1, '%')}），建议严守估值安全边际。`;
+      advice = `得分 ${rawScore}/100，无造假红灯，但${renderedAudit.roic_source ?? '回报率'}与资金成本基本打平（差值 ${fmtSigned(sp, 1, '%')}），建议严守估值安全边际。`;
     } else {
       level = 'safe';
       pill = '安全过关 · 质地扎实';
@@ -117,15 +253,28 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
     }
 
     return { effFactors, effFrauds, score, passCount, redCount, level, pill, title, advice };
-  }, [audit, factorOverrides, fraudOverrides]);
+  }, [renderedAudit, factorOverrides, fraudOverrides]);
 
   const toggleExpand = (key: string) => {
     setExpandedIds((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  if (!renderedStock) return null;
+
+  const dragProgress = Math.max(0, Math.min(1, dragY / 360));
+  const backdropStyle = dragging
+    ? { opacity: Math.max(0.18, 1 - dragProgress * 0.78), transition: 'none' }
+    : undefined;
+  const sheetStyle = dragging
+    ? { transform: `translate3d(0, ${dragY}px, 0)`, transition: 'none' }
+    : dragY !== 0 && isOpen
+      ? { transform: 'translate3d(0, 0, 0)' }
+      : undefined;
+
   return (
     <div
-      className="drawer-backdrop"
+      className={`drawer-backdrop ${isOpen ? 'is-open' : 'is-closed'}`}
+      style={backdropStyle}
       id="stock-audit-backdrop"
       role="dialog"
       aria-modal="true"
@@ -134,39 +283,73 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="audit-drawer" id="stock-audit-drawer">
-        {/* Sticky Drawer Header */}
-        <div className="audit-drawer-head">
-          <div className="audit-head-left">
-            <div className="audit-title-line">
-              <h2 id="audit-drawer-title">{stock.name}</h2>
-              <span className="brand-code num">{stock.code}</span>
-              <span className="board-tag">
-                {stock.sector} {stock.sub_segment}
-              </span>
-            </div>
-            <div className="audit-price-line num">
-              <strong className={dirClass(stock.change_pct)}>{fmtNum(stock.price, 2)}</strong>
-              <span className={dirClass(stock.change_pct)}>{fmtSigned(stock.change_pct, 2, '%')}</span>
-              <span className="audit-meta-sep">·</span>
-              <span>权重 {fmtNum(stock.current_weight, 2)}%</span>
-              <span className="audit-meta-sep">·</span>
-              <span>纯度 {stock.purity}%</span>
-            </div>
+      <div
+        className={`audit-drawer ${isOpen ? 'is-open' : 'is-closed'} ${dragging ? 'is-dragging' : ''}`}
+        style={sheetStyle}
+        id="stock-audit-drawer"
+      >
+        {/* Mobile iOS Swipe Grabber + Sticky Drawer Header */}
+        <div
+          className="audit-drawer-head"
+          onTouchStart={(e) => {
+            if (e.touches[0]) beginDrag(e.touches[0].clientY, false);
+          }}
+          onTouchMove={(e) => {
+            if (e.touches[0]) moveDrag(e.touches[0].clientY, () => e.preventDefault());
+          }}
+          onTouchEnd={endDrag}
+          onTouchCancel={endDrag}
+        >
+          <div className="sheet-grabber-wrap" aria-hidden="true">
+            <span className="sheet-grabber" />
           </div>
-          <button
-            type="button"
-            id="btn-close-audit-drawer"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="关闭体检面板"
-          >
-            <X size={16} />
-          </button>
+          <div className="audit-head-row">
+            <div className="audit-head-left">
+              <div className="audit-title-line">
+                <h2 id="audit-drawer-title">{renderedStock.name}</h2>
+                <span className="brand-code num">{renderedStock.code}</span>
+                <span className="board-tag">
+                  {renderedStock.sector} {renderedStock.sub_segment}
+                </span>
+              </div>
+              <div className="audit-price-line num">
+                <strong className={dirClass(renderedStock.change_pct)}>
+                  {fmtNum(renderedStock.price, 2)}
+                </strong>
+                <span className={dirClass(renderedStock.change_pct)}>
+                  {fmtSigned(renderedStock.change_pct, 2, '%')}
+                </span>
+                <span className="audit-meta-sep">·</span>
+                <span>权重 {fmtNum(renderedStock.current_weight, 2)}%</span>
+                <span className="audit-meta-sep">·</span>
+                <span>纯度 {renderedStock.purity}%</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-close-audit-drawer"
+              className="icon-btn"
+              onClick={onClose}
+              aria-label="关闭体检面板"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
-        <div className="audit-drawer-body">
-          {!audit || !computed ? (
+        <div
+          ref={bodyRef}
+          className="audit-drawer-body"
+          onTouchStart={(e) => {
+            if (e.touches[0]) beginDrag(e.touches[0].clientY, true);
+          }}
+          onTouchMove={(e) => {
+            if (e.touches[0]) moveDrag(e.touches[0].clientY);
+          }}
+          onTouchEnd={endDrag}
+          onTouchCancel={endDrag}
+        >
+          {!renderedAudit || !computed ? (
             <div className="empty-state">正在整理该标的最新财报排雷数据…</div>
           ) : (
             <>
@@ -174,13 +357,15 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
               <div className={`audit-verdict-card is-${computed.level}`} id="audit-verdict-card">
                 <div className="audit-verdict-top">
                   <div className="audit-verdict-badges">
-                    {computed.level === 'safe' ? (
-                      <ShieldCheck size={18} color="var(--ok)" />
-                    ) : computed.level === 'danger' ? (
-                      <AlertOctagon size={18} color="var(--danger)" />
-                    ) : (
-                      <ShieldAlert size={18} color="var(--gold)" />
-                    )}
+                    <span key={computed.level} className="icon-morph">
+                      {computed.level === 'safe' ? (
+                        <ShieldCheck size={18} color="var(--ok)" />
+                      ) : computed.level === 'danger' ? (
+                        <AlertOctagon size={18} color="var(--danger)" />
+                      ) : (
+                        <ShieldAlert size={18} color="var(--gold)" />
+                      )}
+                    </span>
                     <span
                       className={`status-badge ${
                         computed.level === 'safe'
@@ -192,10 +377,18 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                     >
                       {computed.pill}
                     </span>
-                    {hasOverrides && <span className="status-badge neutral">已模拟微调</span>}
+                    {hasOverrides && (
+                      <span className="status-badge neutral chip-enter">已模拟微调</span>
+                    )}
                   </div>
                   <div className="audit-score-box num">
-                    <strong>{computed.score}</strong>
+                    <strong>
+                      <AnimatedNumber
+                        value={computed.score}
+                        format={(n) => String(Math.round(n))}
+                        duration={260}
+                      />
+                    </strong>
                     <span>/100</span>
                   </div>
                 </div>
@@ -203,11 +396,11 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                 <p className="audit-verdict-advice">{computed.advice}</p>
                 <div className="audit-verdict-foot">
                   <span>
-                    {audit.source} · {audit.report_label}（六要素 {computed.passCount}/6 · 红灯{' '}
+                    {renderedAudit.source} · {renderedAudit.report_label}（六要素 {computed.passCount}/6 · 红灯{' '}
                     {computed.redCount}/4）
                   </span>
                   <a
-                    href={audit.f10_url}
+                    href={renderedAudit.f10_url}
                     target="_blank"
                     rel="noreferrer"
                     className="f10-link"
@@ -223,27 +416,33 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                   <div className="kpi-label">个股股息率</div>
                   <div
                     className={`audit-kpi-val num ${
-                      audit.dividend_yield >= audit.cn30y_yield
+                      renderedAudit.dividend_yield >= renderedAudit.cn30y_yield
                         ? 'is-up'
-                        : audit.dividend_yield <= 0
+                        : renderedAudit.dividend_yield <= 0
                           ? 'is-flat'
                           : ''
                     }`}
                   >
-                    {fmtNum(audit.dividend_yield, 2)}%
+                    {fmtNum(renderedAudit.dividend_yield, 2)}%
                   </div>
                   <div className="kpi-sub num">
-                    {audit.ttm_dps > 0 ? `近12月派息 ¥${fmtNum(audit.ttm_dps, 2)}` : '按基期TTM口径'}
+                    {renderedAudit.ttm_dps > 0
+                      ? `近12月派息 ¥${fmtNum(renderedAudit.ttm_dps, 2)}`
+                      : '按基期TTM口径'}
                   </div>
                 </div>
 
                 <div className="audit-kpi-card">
                   <div className="kpi-label">年度分红率</div>
                   <div className="audit-kpi-val num">
-                    {audit.payout_ratio !== null ? `${fmtNum(audit.payout_ratio, 1)}%` : '--'}
+                    {renderedAudit.payout_ratio !== null
+                      ? `${fmtNum(renderedAudit.payout_ratio, 1)}%`
+                      : '--'}
                   </div>
                   <div className="kpi-sub">
-                    {audit.payout_year ? `${audit.payout_year}年现金分红占净利` : '暂缺完整年度分红'}
+                    {renderedAudit.payout_year
+                      ? `${renderedAudit.payout_year}年现金分红占净利`
+                      : '暂缺完整年度分红'}
                   </div>
                 </div>
 
@@ -251,48 +450,58 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                   <div className="kpi-label">较30Y中债利差</div>
                   <div
                     className={`audit-kpi-val num ${
-                      audit.spread_30y > 0 ? 'is-up' : audit.spread_30y < 0 ? 'is-down' : ''
+                      renderedAudit.spread_30y > 0
+                        ? 'is-up'
+                        : renderedAudit.spread_30y < 0
+                          ? 'is-down'
+                          : ''
                     }`}
                   >
-                    {fmtSigned(audit.spread_30y, 2, '%')}
+                    {fmtSigned(renderedAudit.spread_30y, 2, '%')}
                   </div>
                   <div className="kpi-sub num">
-                    30Y国债 {fmtNum(audit.cn30y_yield, 2)}% · {audit.spread_label}
+                    30Y国债 {fmtNum(renderedAudit.cn30y_yield, 2)}% · {renderedAudit.spread_label}
                   </div>
                 </div>
 
                 <button
                   type="button"
-                  className="audit-kpi-card is-clickable"
+                  className={`audit-kpi-card is-clickable ${showWaccBasis ? 'is-expanded' : ''}`}
                   onClick={() => setShowWaccBasis((v) => !v)}
                   aria-expanded={showWaccBasis}
                 >
-                  <div className="kpi-label">
-                    赚钱效率 vs 成本 {showWaccBasis ? '▴' : '▾'}
+                  <div className="kpi-label kpi-label-inline">
+                    <span>赚钱效率 vs 成本</span>
+                    <ChevronDown
+                      size={12}
+                      className={`chevron-rot ${showWaccBasis ? 'is-open' : ''}`}
+                    />
                   </div>
                   <div
                     className={`audit-kpi-val num ${
-                      audit.roic_spread !== null
-                        ? audit.roic_spread >= 0.3
+                      renderedAudit.roic_spread !== null
+                        ? renderedAudit.roic_spread >= 0.3
                           ? 'is-up'
-                          : audit.roic_spread <= -0.3
+                          : renderedAudit.roic_spread <= -0.3
                             ? 'is-down'
                             : ''
                         : ''
                     }`}
                   >
-                    {audit.roic !== null ? `${fmtNum(audit.roic, 1)}%` : '--'}
-                    <span className="audit-wacc-small"> / {fmtNum(audit.wacc, 1)}%</span>
+                    {renderedAudit.roic !== null ? `${fmtNum(renderedAudit.roic, 1)}%` : '--'}
+                    <span className="audit-wacc-small"> / {fmtNum(renderedAudit.wacc, 1)}%</span>
                   </div>
                   <div className="kpi-sub num">
-                    {audit.roic_spread !== null
-                      ? `${audit.roic_source} 较成本 ${fmtSigned(audit.roic_spread, 1, '%')}`
-                      : `估算资金成本 ${fmtNum(audit.wacc, 1)}%`}
+                    {renderedAudit.roic_spread !== null
+                      ? `${renderedAudit.roic_source} 较成本 ${fmtSigned(renderedAudit.roic_spread, 1, '%')}`
+                      : `估算资金成本 ${fmtNum(renderedAudit.wacc, 1)}%`}
                   </div>
                 </button>
               </div>
 
-              {showWaccBasis && <div className="audit-wacc-note">{audit.wacc_basis}</div>}
+              <Collapsible open={showWaccBasis} className="wacc-collapse">
+                <div className="audit-wacc-note">{renderedAudit.wacc_basis}</div>
+              </Collapsible>
 
               {/* 3. Core Supply/Demand & Business Logic */}
               <div className="audit-section" id="audit-business-logic">
@@ -301,21 +510,21 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                     <Briefcase size={14} color="var(--accent)" /> 核心供需与商业逻辑
                   </h3>
                   <span className="sub-hint">
-                    {stock.csi_l2} · PE {fmtNum(stock.pe_ttm, 1)}x
+                    {renderedStock.csi_l2} · PE {fmtNum(renderedStock.pe_ttm, 1)}x
                   </span>
                 </div>
                 <div className="biz-card">
                   <div className="biz-row">
                     <span className="biz-tag">需求驱动</span>
-                    <p>{audit.business.demand}</p>
+                    <p>{renderedAudit.business.demand}</p>
                   </div>
                   <div className="biz-row">
                     <span className="biz-tag">供给壁垒</span>
-                    <p>{audit.business.supply}</p>
+                    <p>{renderedAudit.business.supply}</p>
                   </div>
                   <div className="biz-row">
                     <span className="biz-tag">商业闭环</span>
-                    <p>{audit.business.model}</p>
+                    <p>{renderedAudit.business.model}</p>
                   </div>
                 </div>
               </div>
@@ -338,16 +547,20 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                         className={`check-item ${f.effTriggered ? 'is-danger' : ''}`}
                       >
                         <div className="check-item-row">
-                          {simulateMode && (
+                          <span className={`sim-check-slot ${simulateMode ? 'is-shown' : ''}`}>
                             <input
                               type="checkbox"
+                              tabIndex={simulateMode ? 0 : -1}
                               checked={f.effTriggered}
                               onChange={(e) =>
-                                setFraudOverrides((prev) => ({ ...prev, [f.id]: e.target.checked }))
+                                setFraudOverrides((prev) => ({
+                                  ...prev,
+                                  [f.id]: e.target.checked,
+                                }))
                               }
                               aria-label={`模拟切换 ${f.label}`}
                             />
-                          )}
+                          </span>
                           <button
                             type="button"
                             className="check-item-btn"
@@ -355,11 +568,13 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                             aria-expanded={open}
                           >
                             <div className="check-item-title">
-                              {f.effTriggered ? (
-                                <XCircle size={15} color="var(--danger)" />
-                              ) : (
-                                <CheckCircle2 size={15} color="var(--ok)" />
-                              )}
+                              <span key={String(f.effTriggered)} className="icon-morph">
+                                {f.effTriggered ? (
+                                  <XCircle size={15} color="var(--danger)" />
+                                ) : (
+                                  <CheckCircle2 size={15} color="var(--ok)" />
+                                )}
+                              </span>
                               <span>{f.title}</span>
                             </div>
                             <div className="check-item-right">
@@ -372,13 +587,22 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                                       : 'ok'
                                 }`}
                               >
-                                {f.effTriggered ? '触发红灯' : f.status === 'info' ? '未披露' : '安全'}
+                                {f.effTriggered
+                                  ? '触发红灯'
+                                  : f.status === 'info'
+                                    ? '未披露'
+                                    : '安全'}
                               </span>
-                              {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                              <ChevronDown
+                                size={13}
+                                className={`chevron-rot ${open ? 'is-open' : ''}`}
+                              />
                             </div>
                           </button>
                         </div>
-                        {open && <div className="check-item-reason">{f.reason}</div>}
+                        <Collapsible open={open}>
+                          <div className="check-item-reason">{f.reason}</div>
+                        </Collapsible>
                       </div>
                     );
                   })}
@@ -403,9 +627,10 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                         className={`check-item ${!f.effPassed ? 'is-warn' : ''}`}
                       >
                         <div className="check-item-row">
-                          {simulateMode && (
+                          <span className={`sim-check-slot ${simulateMode ? 'is-shown' : ''}`}>
                             <input
                               type="checkbox"
+                              tabIndex={simulateMode ? 0 : -1}
                               checked={f.effPassed}
                               onChange={(e) =>
                                 setFactorOverrides((prev) => ({
@@ -415,7 +640,7 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                               }
                               aria-label={`模拟切换 ${f.title}`}
                             />
-                          )}
+                          </span>
                           <button
                             type="button"
                             className="check-item-btn"
@@ -423,11 +648,13 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                             aria-expanded={open}
                           >
                             <div className="check-item-title">
-                              {f.effPassed ? (
-                                <CheckCircle2 size={15} color="var(--ok)" />
-                              ) : (
-                                <XCircle size={15} color="var(--gold)" />
-                              )}
+                              <span key={String(f.effPassed)} className="icon-morph">
+                                {f.effPassed ? (
+                                  <CheckCircle2 size={15} color="var(--ok)" />
+                                ) : (
+                                  <XCircle size={15} color="var(--gold)" />
+                                )}
+                              </span>
                               <span>
                                 {f.title}
                                 <small className="check-rule-sub">（{f.short_rule}）</small>
@@ -441,18 +668,23 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                               >
                                 {f.badge}
                               </span>
-                              {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                              <ChevronDown
+                                size={13}
+                                className={`chevron-rot ${open ? 'is-open' : ''}`}
+                              />
                             </div>
                           </button>
                         </div>
-                        {open && <div className="check-item-reason">{f.reason}</div>}
+                        <Collapsible open={open}>
+                          <div className="check-item-reason">{f.reason}</div>
+                        </Collapsible>
                       </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Footer: Subtle optional manual simulation toggle (hidden complexity unless user wants it) */}
+              {/* Footer: Subtle optional manual simulation toggle */}
               <div className="audit-drawer-footer">
                 <button
                   type="button"
@@ -466,7 +698,7 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                   <button
                     type="button"
                     id="btn-restore-audit"
-                    className="pill-btn active-gold"
+                    className="pill-btn active-gold chip-enter"
                     onClick={() => {
                       setFactorOverrides({});
                       setFraudOverrides({});

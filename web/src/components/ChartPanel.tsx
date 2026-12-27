@@ -16,6 +16,7 @@ import type {
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 import { registerCsnIndicators } from '../utils/klineIndicators';
 import { loadPrefs, savePrefs } from '../utils/prefs';
+import { useSlidingIndicator } from './Motion';
 
 interface ChartPanelProps {
   indexName: string;
@@ -37,6 +38,46 @@ const SUB_TABS: { key: SubIndicatorKey; label: string }[] = [
   { key: 'VOL', label: '成交额' },
   { key: 'ENE_DEV', label: 'ENE偏离%' },
 ];
+
+function PeriodTabBar({
+  tabs,
+  active,
+  onChange,
+  idPrefix,
+  ariaLabel,
+}: {
+  tabs: { key: PeriodKey; label: string }[];
+  active: PeriodKey;
+  onChange: (p: PeriodKey) => void;
+  idPrefix: string;
+  ariaLabel: string;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const indicator = useSlidingIndicator(containerRef, '.period-tab.active', [active, tabs.length]);
+
+  return (
+    <div ref={containerRef} className="period-tabs" role="tablist" aria-label={ariaLabel}>
+      <span
+        className={`period-indicator ${indicator.animated ? 'is-animated' : ''}`}
+        style={indicator.style}
+        aria-hidden="true"
+      />
+      {tabs.map((t) => (
+        <button
+          key={t.key}
+          id={`${idPrefix}-${t.key}`}
+          type="button"
+          role="tab"
+          aria-selected={active === t.key}
+          className={`period-tab ${active === t.key ? 'active' : ''}`}
+          onClick={() => onChange(t.key)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** Crisp Eastmoney/Tonghuashun style 『』 four-corner bracket fullscreen icon */
 function CornerBracketIcon({ exit = false }: { exit?: boolean }) {
@@ -429,6 +470,13 @@ function IntradayReplayView({
             stroke="var(--accent)"
             strokeDasharray="3 3"
             opacity="0.7"
+          />
+          <circle
+            cx={toX(activeIdx)}
+            cy={toY(activeVal)}
+            r="8"
+            fill={lineColor}
+            opacity="0.18"
           />
           <circle
             cx={toX(activeIdx)}
@@ -900,21 +948,13 @@ export function ChartPanel({
             </span>
           </div>
 
-          <div className="period-tabs" role="tablist" aria-label="全屏K线周期">
-            {periodTabs.map((t) => (
-              <button
-                key={t.key}
-                id={`fs-period-tab-${t.key}`}
-                type="button"
-                role="tab"
-                aria-selected={period === t.key}
-                className={`period-tab ${period === t.key ? 'active' : ''}`}
-                onClick={() => onPeriodChange(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <PeriodTabBar
+            tabs={periodTabs}
+            active={period}
+            onChange={onPeriodChange}
+            idPrefix="fs-period-tab"
+            ariaLabel="全屏K线周期"
+          />
 
           <div className="fs-actions">
             {isPortraitViewport && (
@@ -925,7 +965,11 @@ export function ChartPanel({
                 onClick={() => setForceRotate((prev) => !(prev !== null ? prev : isPortraitViewport))}
                 title="切换横屏/竖屏视角"
               >
-                <RotateCw size={12} /> {isRotated90 ? '横屏' : '竖屏'}
+                <RotateCw
+                  size={12}
+                  className={`rotate-icon ${isRotated90 ? 'is-rotated' : ''}`}
+                />{' '}
+                {isRotated90 ? '横屏' : '竖屏'}
               </button>
             )}
             <button
@@ -944,21 +988,13 @@ export function ChartPanel({
       {/* Standard Period Selector Row (non-fullscreen) */}
       {!isFullscreen && (
         <div className="chart-period-bar">
-          <div className="period-tabs" role="tablist" aria-label="K线周期">
-            {periodTabs.map((t) => (
-              <button
-                key={t.key}
-                id={`period-tab-${t.key}`}
-                type="button"
-                role="tab"
-                aria-selected={period === t.key}
-                className={`period-tab ${period === t.key ? 'active' : ''}`}
-                onClick={() => onPeriodChange(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <PeriodTabBar
+            tabs={periodTabs}
+            active={period}
+            onChange={onPeriodChange}
+            idPrefix="period-tab"
+            ariaLabel="K线周期"
+          />
           {isKlineMode && <span className="sub-hint">长按查价 · 双指缩放</span>}
         </div>
       )}
@@ -997,11 +1033,11 @@ export function ChartPanel({
 
             {mainOverlay === 'ENE' && (
               <>
-                <span className="pill-divider" />
+                <span className="pill-divider chip-enter" />
                 <button
                   type="button"
                   id="ene-preset-toggle"
-                  className="pill-btn active-gold"
+                  className="pill-btn active-gold chip-enter"
                   onClick={() => {
                     const next = enePreset === 'index' ? 'default' : 'index';
                     setEnePreset(next);
@@ -1023,7 +1059,7 @@ export function ChartPanel({
               <button
                 type="button"
                 id="btn-toggle-autofib"
-                className={`pill-btn ${showAutoFib ? 'active-gold' : ''}`}
+                className={`pill-btn chip-enter ${showAutoFib ? 'active-gold' : ''}`}
                 onClick={() => setShowAutoFib((v) => !v)}
                 title="自动识别主波段并绘制斐波那契五级回撤线"
               >
@@ -1043,7 +1079,7 @@ export function ChartPanel({
               <button
                 type="button"
                 id="btn-clear-manual-fib"
-                className={`pill-btn ${confirmClear ? 'is-danger-confirm' : ''}`}
+                className={`pill-btn chip-enter ${confirmClear ? 'is-danger-confirm confirm-arm' : ''}`}
                 onClick={handleClearManualFib}
                 title="需连续点击两次以防误触清除"
               >
@@ -1082,7 +1118,7 @@ export function ChartPanel({
                 </button>
               ))}
             </div>
-            <span className="sub-hint">
+            <span key={subIndicator} className="sub-hint code-swap">
               {subIndicator === 'MACD'
                 ? 'A股2倍红绿柱 (12,26,9)'
                 : subIndicator === 'RSI'
