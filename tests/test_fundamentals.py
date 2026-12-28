@@ -127,3 +127,137 @@ def test_dynamic_wacc_estimator_bounds():
     w = estimate_stock_wacc(cn10y=1.54, ann_vol_60d=22.0, debt_ratio=35.0, pb=2.5)
     assert 4.0 <= w["wacc"] <= 12.0
     assert 0.65 <= w["beta"] <= 1.65
+
+
+def test_anomaly_engine_clean_company_triggers_zero_alarms():
+    from engine.fundamentals import detect_stock_anomalies
+
+    c = {"code": "600941", "name": "中国移动", "pe_ttm": 16.0}
+    fin = {
+        "ok": True,
+        "report_label": "2026三季报",
+        "net_profit": 1.1e11,
+        "prev_net_profit": 1.05e11,
+        "net_profit_yoy": 4.8,
+        "deduct_profit": 1.02e11,
+        "deduct_profit_yoy": 5.1,
+        "revenue_yoy": 3.2,
+        "ocf": 1.8e11,
+        "monetary_funds": 2.0e11,
+        "short_debt": 2.0e10,
+        "has_debt_detail": True,
+        "gross_margin": 31.2,
+        "prev_gross_margin": 30.8,
+        "impairment_loss": 2e9,
+        "parent_equity": 1.3e12,
+        "annual_history": [
+            {"year": "2025", "net_profit": 1.38e11, "deduct_profit": 1.25e11, "revenue": 1.04e12}
+        ],
+    }
+    anoms = detect_stock_anomalies(c, fin, div_yield_live=4.5, payout_ratio=74.3, payout_year="2025")
+    assert anoms == []
+
+
+def test_anomaly_engine_catches_prior_loss_surge_illusion_and_traps_sorted():
+    from engine.fundamentals import detect_stock_anomalies
+
+    c = {"code": "999001", "name": "陷阱样本", "pe_ttm": 75.0}
+    fin = {
+        "ok": True,
+        "report_label": "2026三季报",
+        "net_profit": 2.0e8,
+        "prev_net_profit": 4.0e7,
+        "net_profit_yoy": 400.0,  # +400% surge while revenue barely moved
+        "deduct_profit": -5.0e7,  # reported profit positive, core deduct negative!
+        "deduct_profit_yoy": -120.0,
+        "revenue_yoy": 4.0,
+        "ocf": -1.5e8,  # negative operating cash flow despite positive net profit
+        "monetary_funds": 2.0e8,
+        "short_debt": 5.0e8,  # cash/short_debt = 0.40 -> critical cliff
+        "has_debt_detail": True,
+        "gross_margin": 18.0,
+        "prev_gross_margin": 25.5,  # -7.5pct gross margin shock
+        "impairment_loss": 8.0e7,  # 40% of net profit
+        "parent_equity": 2.0e9,
+        "annual_history": [
+            {"year": "2025", "net_profit": -3.2e8, "deduct_profit": -3.8e8, "revenue": 1.5e9}
+        ],
+    }
+    anoms = detect_stock_anomalies(c, fin, div_yield_live=1.2, payout_ratio=125.0, payout_year="2024")
+    ids = [a["id"] for a in anoms]
+    assert "annual_or_current_loss" in ids
+    assert "profit_surge_distortion" in ids
+    assert "non_recurring_gap" in ids
+    assert "profit_cash_divergence" in ids
+    assert "gross_margin_shock" in ids
+    assert "impairment_shock" in ids
+    assert "short_debt_cliff" in ids
+    assert "dividend_overdraft" in ids
+    assert "valuation_trap" in ids
+    # Verify strict triage ordering: all critical come before warning/info
+    ranks = [{"critical": 0, "warning": 1, "info": 2}[a["severity"]] for a in anoms]
+    assert ranks == sorted(ranks)
+    assert anoms[0]["severity"] == "critical"
+
+
+def test_anomaly_engine_catches_low_pe_cycle_trap_and_fake_high_dividend():
+    from engine.fundamentals import detect_stock_anomalies
+
+    c = {"code": "999002", "name": "周期高息样本", "pe_ttm": 8.5}
+    fin = {
+        "ok": True,
+        "report_label": "2026三季报",
+        "net_profit": 2.0e9,
+        "prev_net_profit": 3.0e9,
+        "net_profit_yoy": -33.3,
+        "deduct_profit": 1.9e9,
+        "deduct_profit_yoy": -34.0,
+        "revenue_yoy": -12.0,
+        "ocf": 2.2e9,
+        "monetary_funds": 5.0e9,
+        "short_debt": 2.0e9,
+        "has_debt_detail": True,
+        "gross_margin": 20.0,
+        "prev_gross_margin": 22.0,
+        "impairment_loss": 1e7,
+        "parent_equity": 3.0e10,
+        "annual_history": [
+            {"year": "2025", "net_profit": 4.0e9, "deduct_profit": 3.8e9, "revenue": 3.0e10}
+        ],
+    }
+    anoms = detect_stock_anomalies(c, fin, div_yield_live=5.4, payout_ratio=55.0, payout_year="2025")
+    ids = {a["id"] for a in anoms}
+    assert "dividend_overdraft" in ids
+    assert "valuation_trap" in ids
+
+
+def test_utility_cash_cow_exempt_from_false_short_debt_cliff():
+    from engine.fundamentals import detect_stock_anomalies
+
+    c = {"code": "600900", "name": "长江电力", "pe_ttm": 22.0}
+    fin = {
+        "ok": True,
+        "report_label": "2026三季报",
+        "net_profit": 2.8e10,
+        "prev_net_profit": 2.7e10,
+        "net_profit_yoy": 3.7,
+        "deduct_profit": 2.75e10,
+        "deduct_profit_yoy": 3.5,
+        "revenue_yoy": 2.1,
+        "ocf": 4.8e10,  # massive steady hydropower operating cash flow
+        "monetary_funds": 8.0e9,
+        "short_debt": 3.5e10,  # cash/short_debt = 0.23, but (cash+ocf)/short_debt = 1.6x
+        "has_debt_detail": True,
+        "debt_ratio": 57.0,
+        "gross_margin": 58.0,
+        "prev_gross_margin": 57.5,
+        "impairment_loss": 0.0,
+        "parent_equity": 2.2e11,
+        "annual_history": [
+            {"year": "2025", "net_profit": 3.3e10, "deduct_profit": 3.25e10, "revenue": 8.4e10}
+        ],
+    }
+    anoms = detect_stock_anomalies(c, fin, div_yield_live=3.24, payout_ratio=70.9, payout_year="2025")
+    assert all(a["id"] != "short_debt_cliff" for a in anoms)
+
+

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
+  AlertTriangle,
   Briefcase,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  Info,
+  Lightbulb,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -37,6 +40,7 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
   const [fraudOverrides, setFraudOverrides] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showWaccBasis, setShowWaccBasis] = useState(false);
+  const [showScanScope, setShowScanScope] = useState(false);
 
   // Direct-manipulation touch drag state (1:1 finger tracking on mobile bottom sheet)
   const [dragY, setDragY] = useState<number>(0);
@@ -104,15 +108,24 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
     };
   }, []);
 
-  // Reset overrides when switching stocks, and auto-expand any failed factors or triggered red flags
+  // Reset overrides when switching stocks, and auto-expand critical/warning anomalies + failed checks
   useEffect(() => {
     if (!stock) return;
     setSimulateMode(false);
     setFactorOverrides({});
     setFraudOverrides({});
     setShowWaccBasis(false);
+    setShowScanScope(false);
     if (audit) {
       const autoOpen: Record<string, boolean> = {};
+      const anoms = audit.anomalies ?? [];
+      const hasSevere = anoms.some((a) => a.severity === 'critical' || a.severity === 'warning');
+      anoms.forEach((a) => {
+        // Auto-expand critical & warning; expand info automatically if it's the only note
+        if (a.severity !== 'info' || !hasSevere) {
+          autoOpen[`a-${a.id}`] = true;
+        }
+      });
       audit.factors.forEach((f) => {
         if (!f.passed) autoOpen[`f-${f.id}`] = true;
       });
@@ -409,6 +422,180 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                   </a>
                 </div>
               </div>
+
+              {/* 1.5 Dark-Cockpit Anomaly Alerts (10-Dimension Scientific Triage for Beginners) */}
+              {(() => {
+                const anomalies = renderedAudit.anomalies ?? [];
+                const scanDims = renderedAudit.anomaly_scan_dimensions ?? [];
+                const critCnt = anomalies.filter((a) => a.severity === 'critical').length;
+                const warnCnt = anomalies.filter((a) => a.severity === 'warning').length;
+                const infoCnt = anomalies.filter((a) => a.severity === 'info').length;
+
+                if (anomalies.length === 0) {
+                  return (
+                    <div className="anomaly-clear-wrap" id="audit-anomaly-section">
+                      <button
+                        type="button"
+                        className="anomaly-clear-bar"
+                        onClick={() => setShowScanScope((v) => !v)}
+                        aria-expanded={showScanScope}
+                      >
+                        <div className="anomaly-clear-left">
+                          <CheckCircle2 size={15} color="var(--ok)" />
+                          <span>
+                            <strong>异常提醒：未发现重大异常</strong>
+                            <small> · 已通过{scanDims.length || 10}项财报与估值陷阱扫描</small>
+                          </span>
+                        </div>
+                        <ChevronDown
+                          size={13}
+                          className={`chevron-rot ${showScanScope ? 'is-open' : ''}`}
+                        />
+                      </button>
+                      {scanDims.length > 0 && (
+                        <Collapsible open={showScanScope}>
+                          <div className="anomaly-scope-box">
+                            <div className="anomaly-scope-note">
+                              系统已自动排查以下 {scanDims.length} 类财务小白最易踩坑的异常维度：
+                            </div>
+                            <div className="anomaly-scope-grid">
+                              {scanDims.map((dim) => (
+                                <span key={dim} className="anomaly-scope-chip">
+                                  ✓ {dim}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </Collapsible>
+                      )}
+                    </div>
+                  );
+                }
+
+                const triageSummary = [
+                  critCnt > 0 ? `${critCnt}项高危` : '',
+                  warnCnt > 0 ? `${warnCnt}项变动` : '',
+                  infoCnt > 0 ? `${infoCnt}项提示` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                return (
+                  <div className="audit-section" id="audit-anomaly-section">
+                    <div className="audit-section-head">
+                      <h3
+                        style={{
+                          color:
+                            critCnt > 0
+                              ? 'var(--danger)'
+                              : warnCnt > 0
+                                ? 'var(--gold)'
+                                : 'var(--accent)',
+                        }}
+                      >
+                        {critCnt > 0 ? (
+                          <AlertOctagon size={14} color="var(--danger)" />
+                        ) : warnCnt > 0 ? (
+                          <AlertTriangle size={14} color="var(--gold)" />
+                        ) : (
+                          <Info size={14} color="var(--accent)" />
+                        )}
+                        异常提醒
+                        <span className="anomaly-triage-summary num">（{triageSummary}）</span>
+                      </h3>
+                      {scanDims.length > 0 && (
+                        <button
+                          type="button"
+                          className="anomaly-scope-toggle"
+                          onClick={() => setShowScanScope((v) => !v)}
+                          aria-expanded={showScanScope}
+                        >
+                          {scanDims.length}项扫描口径
+                          <ChevronDown
+                            size={12}
+                            className={`chevron-rot ${showScanScope ? 'is-open' : ''}`}
+                          />
+                        </button>
+                      )}
+                    </div>
+
+                    {scanDims.length > 0 && (
+                      <Collapsible open={showScanScope}>
+                        <div className="anomaly-scope-box is-inline">
+                          <div className="anomaly-scope-grid">
+                            {scanDims.map((dim) => (
+                              <span key={dim} className="anomaly-scope-chip">
+                                {dim}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </Collapsible>
+                    )}
+
+                    <div className="anomaly-list">
+                      {anomalies.map((a) => {
+                        const key = `a-${a.id}`;
+                        const open = Boolean(expandedIds[key]);
+                        const badgeCls =
+                          a.severity === 'critical'
+                            ? 'danger'
+                            : a.severity === 'warning'
+                              ? 'warning'
+                              : 'neutral';
+                        return (
+                          <div key={a.id} className={`anomaly-card is-${a.severity}`}>
+                            <button
+                              type="button"
+                              className="anomaly-card-btn"
+                              onClick={() => toggleExpand(key)}
+                              aria-expanded={open}
+                            >
+                              <div className="anomaly-card-head">
+                                <div className="anomaly-card-title">
+                                  {a.severity === 'critical' ? (
+                                    <AlertOctagon size={15} color="var(--danger)" />
+                                  ) : a.severity === 'warning' ? (
+                                    <AlertTriangle size={15} color="var(--gold)" />
+                                  ) : (
+                                    <Info size={15} color="var(--accent)" />
+                                  )}
+                                  <span>{a.title}</span>
+                                </div>
+                                <div className="check-item-right">
+                                  <span className={`status-badge ${badgeCls}`}>
+                                    {a.severity_label}
+                                  </span>
+                                  <ChevronDown
+                                    size={13}
+                                    className={`chevron-rot ${open ? 'is-open' : ''}`}
+                                  />
+                                </div>
+                              </div>
+                              <div className="anomaly-card-meta num">
+                                <span className="anomaly-cat">{a.category}</span>
+                                <span className="anomaly-metric">{a.metric}</span>
+                              </div>
+                            </button>
+                            <Collapsible open={open}>
+                              <div className="anomaly-card-body">
+                                <p className="anomaly-evidence">{a.evidence}</p>
+                                <div className="anomaly-tip">
+                                  <Lightbulb size={13} className="anomaly-tip-icon" />
+                                  <span>
+                                    <strong>避坑建议：</strong>
+                                    {a.action_tip}
+                                  </span>
+                                </div>
+                              </div>
+                            </Collapsible>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 2. Dividend Yield, Payout Ratio, Spread vs 30Y China Gov Bond & ROIC vs WACC */}
               <div className="audit-kpi-grid" id="audit-dividend-grid">

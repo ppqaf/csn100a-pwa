@@ -2076,6 +2076,10 @@ body {
   gap: 14px;
 }
 
+.audit-drawer-body > * {
+  flex-shrink: 0;
+}
+
 /* Verdict Banner */
 .audit-verdict-card {
   border-radius: var(--radius-lg);
@@ -2463,6 +2467,268 @@ body {
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
   flex-wrap: wrap;
+}
+
+/* Dark-Cockpit Anomaly Alerts (10-Dimension Scientific Triage) */
+.anomaly-dot-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid rgba(244, 63, 94, 0.32);
+}
+
+.anomaly-clear-wrap {
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  background: var(--ok-bg);
+  overflow: hidden;
+}
+
+.anomaly-clear-bar {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-in-out);
+}
+
+.anomaly-clear-bar:active {
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.anomaly-clear-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.anomaly-clear-left svg {
+  flex-shrink: 0;
+}
+
+.anomaly-clear-left strong {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.anomaly-clear-left small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.anomaly-scope-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-in-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .anomaly-scope-toggle:hover {
+    color: var(--text-primary);
+  }
+}
+
+.anomaly-triage-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.anomaly-scope-box {
+  padding: 8px 11px 10px;
+  border-top: 1px solid rgba(16, 185, 129, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.anomaly-scope-box.is-inline {
+  border-top: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.anomaly-scope-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.anomaly-scope-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.anomaly-scope-chip {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.anomaly-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.anomaly-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  border-left-width: 3px;
+}
+
+.anomaly-card.is-critical {
+  border-color: rgba(244, 63, 94, 0.42);
+  border-left-color: var(--danger);
+  background: linear-gradient(180deg, var(--danger-bg), var(--bg-elevated) 55%);
+}
+
+.anomaly-card.is-warning {
+  border-color: rgba(245, 158, 11, 0.36);
+  border-left-color: var(--gold);
+}
+
+.anomaly-card.is-info {
+  border-color: rgba(56, 189, 248, 0.32);
+  border-left-color: var(--accent);
+}
+
+.anomaly-card-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-in-out);
+}
+
+.anomaly-card-btn:active {
+  background: var(--bg-hover);
+}
+
+.anomaly-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.anomaly-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.anomaly-card-title svg {
+  flex-shrink: 0;
+}
+
+.anomaly-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 21px;
+  flex-wrap: wrap;
+}
+
+.anomaly-cat {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.anomaly-metric {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.anomaly-card-body {
+  padding: 7px 11px 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.anomaly-evidence {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.anomaly-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+
+.anomaly-tip strong {
+  color: var(--text-primary);
+}
+
+.anomaly-tip-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--gold);
 }
 
 /* Strict Respect for OS "Reduce Motion" Preference */

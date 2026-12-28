@@ -6,6 +6,7 @@ export type EnePresetKey = 'index' | 'default';
 export type SubIndicatorKey = 'MACD' | 'RSI' | 'VOL' | 'ENE_DEV';
 export type AppTabKey = 'market' | 'constituents' | 'risk';
 export type SafetyLevel = 'safe' | 'warning' | 'danger';
+export type AnomalySeverity = 'critical' | 'warning' | 'info';
 
 export interface BondYields {
   cn10y: number;
@@ -18,6 +19,8 @@ export interface SafetyOverview {
   safe: number;
   warning: number;
   danger: number;
+  with_anomaly?: number;
+  critical_anomaly?: number;
 }
 
 export interface TrackStats {
@@ -253,6 +256,8 @@ export interface ConstituentItem {
   safety_level?: SafetyLevel;
   safety_pass?: number;
   safety_red?: number;
+  anomaly_count?: number;
+  critical_anomaly_count?: number;
   turnover_yi: number;
   float_mcap_yi: number;
   is_suspended: boolean;
@@ -265,6 +270,17 @@ export interface ConstituentsPayload {
   safety_overview?: SafetyOverview;
   sectors: SectorAttribution[];
   items: ConstituentItem[];
+}
+
+export interface StockAnomaly {
+  id: string;
+  category: string;
+  severity: AnomalySeverity;
+  severity_label: string;
+  title: string;
+  metric: string;
+  evidence: string;
+  action_tip: string;
 }
 
 export interface SafetyFactor {
@@ -318,6 +334,12 @@ export interface StockAuditDetail {
   cn30y_yield: number;
   spread_30y: number;
   spread_label: string;
+  anomalies?: StockAnomaly[];
+  anomaly_count?: number;
+  critical_anomaly_count?: number;
+  warning_anomaly_count?: number;
+  info_anomaly_count?: number;
+  anomaly_scan_dimensions?: string[];
   factors: SafetyFactor[];
   frauds: FraudFlag[];
   business: BusinessLogic;

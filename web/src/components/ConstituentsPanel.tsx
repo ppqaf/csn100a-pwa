@@ -24,19 +24,32 @@ type SortKey =
   | 'spread_30y'
   | 'payout_ratio';
 type SortDir = 'desc' | 'asc';
-type SafetyFilter = 'ALL' | SafetyLevel;
+type SafetyFilter = 'ALL' | SafetyLevel | 'CRITICAL_ANOMALY';
 
 function SafetyBadge({ item }: { item: ConstituentItem }) {
   const level = item.safety_level;
   const score = item.safety_score;
   if (!level || score === undefined) return null;
-  if (level === 'safe') {
-    return <span className="safety-pill is-safe num">安全 {score}</span>;
-  }
-  if (level === 'danger') {
-    return <span className="safety-pill is-danger num">红灯 0</span>;
-  }
-  return <span className="safety-pill is-warn num">留意 {score}</span>;
+  const critCount = item.critical_anomaly_count ?? 0;
+  return (
+    <>
+      {level === 'safe' ? (
+        <span className="safety-pill is-safe num">安全 {score}</span>
+      ) : level === 'danger' ? (
+        <span className="safety-pill is-danger num">红灯 0</span>
+      ) : (
+        <span className="safety-pill is-warn num">留意 {score}</span>
+      )}
+      {critCount > 0 && (
+        <span
+          className="anomaly-dot-pill num"
+          title={`含 ${critCount} 项高危财务异常，点开查看详情`}
+        >
+          异{critCount}
+        </span>
+      )}
+    </>
+  );
 }
 
 export function ConstituentsPanel({
@@ -73,7 +86,13 @@ export function ConstituentsPanel({
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
       if (!compact && selectedSector !== 'ALL' && item.sector !== selectedSector) return false;
-      if (!compact && safetyFilter !== 'ALL' && item.safety_level !== safetyFilter) return false;
+      if (!compact && safetyFilter !== 'ALL') {
+        if (safetyFilter === 'CRITICAL_ANOMALY') {
+          if ((item.critical_anomaly_count ?? 0) <= 0) return false;
+        } else if (item.safety_level !== safetyFilter) {
+          return false;
+        }
+      }
       if (!compact && q) {
         return (
           item.code.includes(q) ||
@@ -220,7 +239,7 @@ export function ConstituentsPanel({
         </div>
 
         <div className="panel-sub-note">
-          点击任意成分股，秒看「安不安全（六要素+造假红灯）」、股息/分红率、30Y国债利差与供需商业逻辑。
+          点击任意成分股，秒看「安不安全（六要素+红灯）」、「10项异常提醒」、股息利差与供需商业逻辑。
         </div>
 
         {!compact && (
@@ -250,7 +269,7 @@ export function ConstituentsPanel({
               </div>
             </div>
 
-            {/* Safety Quick-Filter Chips (only show 红灯 chip when count > 0) */}
+            {/* Safety Quick-Filter Chips (only show 红灯 / 高危异常 chips when count > 0) */}
             {safetyOverview && (
               <div className="chip-scroll" id="safety-filter-bar">
                 <button
@@ -285,6 +304,18 @@ export function ConstituentsPanel({
                     onClick={() => setSafetyFilter((f) => (f === 'danger' ? 'ALL' : 'danger'))}
                   >
                     触发红灯 ({safetyOverview.danger})
+                  </button>
+                )}
+                {(safetyOverview.critical_anomaly ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    id="safety-filter-anomaly"
+                    className={`pill-btn ${safetyFilter === 'CRITICAL_ANOMALY' ? 'is-danger-confirm' : ''}`}
+                    onClick={() =>
+                      setSafetyFilter((f) => (f === 'CRITICAL_ANOMALY' ? 'ALL' : 'CRITICAL_ANOMALY'))
+                    }
+                  >
+                    高危异常 ({safetyOverview.critical_anomaly})
                   </button>
                 )}
               </div>

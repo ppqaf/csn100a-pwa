@@ -281,7 +281,9 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
         "SHORT_BOND_PAYABLE",
         "LEASE_LIAB",
     ]
+    short_debt_fields = ["SHORT_LOAN", "NONCURRENT_LIAB_1YEAR", "SHORT_BOND_PAYABLE"]
     interest_debt = 0.0
+    short_debt = 0.0
     any_debt_field = False
     if b0:
         for k in debt_fields:
@@ -290,6 +292,8 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
             val = _num(b0.get(k))
             if val is not None and val > 0:
                 interest_debt += val
+                if k in short_debt_fields:
+                    short_debt += val
     has_debt_detail = is_full_f10 or any_debt_field
 
     has_goodwill = bool(b0 and ("GOODWILL" in b0 or is_full_f10))
@@ -375,17 +379,49 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
         else None
     )
 
+    # Gross margin & YoY comparison from MAINFINADATA
+    m_yoy = _find_same_season_prior(main_rows, m0)
+    gross_margin = _num(m0.get("XSMLL")) if m0 else None
+    prev_gross_margin = _num(m_yoy.get("XSMLL")) if m_yoy else None
+    net_margin = _num(m0.get("XSJLL")) if m0 else None
+
+    # Asset & credit impairment losses (Eastmoney reports losses as negative in newer accounting standards)
+    asset_imp = _num(i0.get("ASSET_IMPAIRMENT_LOSS")) if i0 else None
+    if asset_imp is None and i0:
+        asset_imp = _num(i0.get("ASSET_IMPAIRMENT_INCOME"))
+    credit_imp = _num(i0.get("CREDIT_IMPAIRMENT_LOSS")) if i0 else None
+    if credit_imp is None and i0:
+        credit_imp = _num(i0.get("CREDIT_IMPAIRMENT_INCOME"))
+    impairment_loss: float | None = None
+    if asset_imp is not None or credit_imp is not None:
+        # Sum net impairment hit (positive magnitude = loss reducing profit)
+        raw_imp = 0.0
+        for v in (asset_imp, credit_imp):
+            if v is not None:
+                raw_imp += -v if v < 0 else v
+        impairment_loss = raw_imp
+
     interest_expense = _num(i0.get("FE_INTEREST_EXPENSE")) if i0 else None
     interest_income = _num(i0.get("FE_INTEREST_INCOME")) if i0 else None
     net_profit = (_num(m0.get("PARENTNETPROFIT")) if m0 else None) or (_num(i0.get("PARENT_NETPROFIT")) if i0 else None)
+    prev_net_profit = (
+        (_num(m_yoy.get("PARENTNETPROFIT")) if m_yoy else None)
+        or (_num(i_yoy.get("PARENT_NETPROFIT")) if i_yoy else None)
+    )
     net_profit_yoy = (
         (_num(m0.get("PARENTNETPROFITTZ")) if m0 else None)
         or (_num(i0.get("PARENT_NETPROFIT_YOY")) if i0 else None)
+        or _calc_yoy(net_profit, prev_net_profit)
     )
     deduct_profit = (_num(m0.get("KCFJCXSYJLR")) if m0 else None) or (_num(i0.get("DEDUCT_PARENT_NETPROFIT")) if i0 else None)
+    prev_deduct_profit = (
+        (_num(m_yoy.get("KCFJCXSYJLR")) if m_yoy else None)
+        or (_num(i_yoy.get("DEDUCT_PARENT_NETPROFIT")) if i_yoy else None)
+    )
     deduct_profit_yoy = (
         (_num(m0.get("KCFJCXSYJLRTZ")) if m0 else None)
         or (_num(i0.get("DEDUCT_PARENT_NETPROFIT_YOY")) if i0 else None)
+        or _calc_yoy(deduct_profit, prev_deduct_profit)
     )
 
     ocf = _num(c0.get("NETCASH_OPERATE")) if c0 else None
@@ -397,19 +433,38 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
     roe = _num(m0.get("ROEJQ")) if m0 else None
     bvps = _num(m0.get("BPS")) if m0 else None
 
-    # Annual net profit & EPS lookup for accurate Payout Ratio (分红率)
+    # Multi-year completed annual reports (YYYY-12-31) for prior-year loss / big-bath / payout checks
     annual_profit_by_year: dict[str, float] = {}
+    annual_deduct_by_year: dict[str, float] = {}
     annual_eps_by_year: dict[str, float] = {}
+    annual_rev_by_year: dict[str, float] = {}
     for mr in main_rows:
         rdt = str(mr.get("REPORT_DATE", ""))[:10]
         if rdt.endswith("-12-31"):
             yr = rdt[:4]
             p_val = _num(mr.get("PARENTNETPROFIT"))
+            d_val = _num(mr.get("KCFJCXSYJLR"))
             eps_val = _num(mr.get("EPSJB"))
+            rev_val = _num(mr.get("TOTALOPERATEREVE"))
             if p_val is not None:
                 annual_profit_by_year[yr] = p_val
+            if d_val is not None:
+                annual_deduct_by_year[yr] = d_val
             if eps_val is not None:
                 annual_eps_by_year[yr] = eps_val
+            if rev_val is not None:
+                annual_rev_by_year[yr] = rev_val
+
+    sorted_annual_years = sorted(annual_profit_by_year.keys(), reverse=True)
+    annual_history = [
+        {
+            "year": yr,
+            "net_profit": annual_profit_by_year.get(yr),
+            "deduct_profit": annual_deduct_by_year.get(yr),
+            "revenue": annual_rev_by_year.get(yr),
+        }
+        for yr in sorted_annual_years[:3]
+    ]
 
     # Dividend aggregation: TTM cash dividend per share & Latest Completed Fiscal Year Payout Ratio
     now_dt = datetime.now(timezone.utc).date()
@@ -441,7 +496,7 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
 
     payout_ratio: float | None = None
     payout_year: str | None = None
-    for yr in sorted(annual_profit_by_year.keys(), reverse=True):
+    for yr in sorted_annual_years:
         prof = annual_profit_by_year[yr]
         if prof <= 0:
             continue
@@ -454,14 +509,15 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
             payout_year = yr
             break
     # If latest completed annual year had zero dividend explicitly
-    if payout_ratio is None and annual_profit_by_year:
-        latest_yr = sorted(annual_profit_by_year.keys(), reverse=True)[0]
+    if payout_ratio is None and sorted_annual_years:
+        latest_yr = sorted_annual_years[0]
         if annual_profit_by_year[latest_yr] > 0:
             payout_ratio = 0.0
             payout_year = latest_yr
 
     return {
         "ok": True,
+        "schema_version": 2,
         "code": code,
         "source": "东财F10三大报表" if is_full_f10 else "东财财报中心",
         "report_label": _format_report_label(m0 or b0 or i0 or c0),
@@ -472,6 +528,7 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
         "monetary_funds": monetary_funds,
         "cash": cash,
         "interest_debt": interest_debt,
+        "short_debt": short_debt,
         "has_debt_detail": has_debt_detail,
         "goodwill": goodwill,
         "has_goodwill": has_goodwill,
@@ -489,6 +546,10 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
         "fixed_asset": fixed_asset,
         "revenue": revenue,
         "revenue_yoy": revenue_yoy,
+        "gross_margin": gross_margin,
+        "prev_gross_margin": prev_gross_margin,
+        "net_margin": net_margin,
+        "impairment_loss": impairment_loss,
         "opex_ratio": opex_ratio,
         "prev_opex_ratio": prev_opex_ratio,
         "sga_ratio": sga_ratio,
@@ -497,9 +558,12 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
         "interest_expense": interest_expense,
         "interest_income": interest_income,
         "net_profit": net_profit,
+        "prev_net_profit": prev_net_profit,
         "net_profit_yoy": net_profit_yoy,
         "deduct_profit": deduct_profit,
+        "prev_deduct_profit": prev_deduct_profit,
         "deduct_profit_yoy": deduct_profit_yoy,
+        "annual_history": annual_history,
         "ocf": ocf,
         "capex": capex,
         "fcf": fcf,
@@ -517,7 +581,7 @@ def fetch_or_load_fundamentals(
     codes: list[str],
     force_refresh: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Load cached F10 fundamentals from SQLite (7-day TTL) and fetch missing/stale stocks politely."""
+    """Load cached F10 fundamentals from SQLite (7-day TTL, schema v2) and fetch missing/stale stocks politely."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS stock_fundamentals (
@@ -543,7 +607,7 @@ def fetch_or_load_fundamentals(
             try:
                 ts = datetime.strptime(r["fetched_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
                 payload = json.loads(r["payload_json"])
-                if ts >= cutoff and payload.get("ok"):
+                if ts >= cutoff and payload.get("ok") and int(payload.get("schema_version", 1)) >= 2:
                     cached[code] = payload
                     continue
             except Exception:
@@ -1214,6 +1278,17 @@ def evaluate_stock_safety(
 
     business = resolve_business_logic(constituent, business_profiles)
 
+    anomalies = detect_stock_anomalies(
+        constituent=constituent,
+        fin=fin,
+        div_yield_live=div_yield_live,
+        payout_ratio=payout_ratio,
+        payout_year=payout_year,
+    )
+    critical_anomaly_count = sum(1 for a in anomalies if a["severity"] == "critical")
+    warning_anomaly_count = sum(1 for a in anomalies if a["severity"] == "warning")
+    info_anomaly_count = sum(1 for a in anomalies if a["severity"] == "info")
+
     return {
         "code": code,
         "report_label": fin.get("report_label", "基期核验") if ok_fin else "基期核验",
@@ -1238,8 +1313,576 @@ def evaluate_stock_safety(
         "cn30y_yield": round(cn30y, 2),
         "spread_30y": spread_30y,
         "spread_label": spread_label,
+        "anomalies": anomalies,
+        "anomaly_count": len(anomalies),
+        "critical_anomaly_count": critical_anomaly_count,
+        "warning_anomaly_count": warning_anomaly_count,
+        "info_anomaly_count": info_anomaly_count,
+        "anomaly_scan_dimensions": list(ANOMALY_SCAN_DIMENSIONS),
         "factors": factors,
         "frauds": frauds,
         "business": business,
         "f10_url": build_f10_url(code),
     }
+
+
+ANOMALY_SCAN_DIMENSIONS: tuple[str, ...] = (
+    "跨年/当期亏损",
+    "净利暴增与低基数失真",
+    "营收/利润断崖下滑",
+    "主业与非经常性背离",
+    "利润与经营现金流背离",
+    "毛利率剧烈异动",
+    "大额资产/信用减值",
+    "一年内短期偿债悬崖",
+    "透支分红/假高股息陷阱",
+    "低PE周期顶/高PE透支",
+)
+
+_SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
+_SEVERITY_LABELS = {
+    "critical": "高危硬伤",
+    "warning": "异常变动",
+    "info": "防误判提示",
+}
+
+
+def _make_anomaly(
+    *,
+    aid: str,
+    category: str,
+    severity: str,
+    title: str,
+    metric: str,
+    evidence: str,
+    action_tip: str,
+) -> dict[str, str]:
+    return {
+        "id": aid,
+        "category": category,
+        "severity": severity,
+        "severity_label": _SEVERITY_LABELS[severity],
+        "title": title,
+        "metric": metric,
+        "evidence": evidence,
+        "action_tip": action_tip,
+    }
+
+
+def detect_stock_anomalies(
+    constituent: dict[str, Any],
+    fin: dict[str, Any],
+    div_yield_live: float,
+    payout_ratio: float | None,
+    payout_year: str | None,
+) -> list[dict[str, str]]:
+    """Scan 10 forensic, multi-year, cash, dividend, and valuation trap dimensions.
+
+    Designed to complement (not duplicate) the 6 fundamental factors & 4 fraud red flags,
+    translating subtle accounting/valuation traps into plain-Chinese triage alerts.
+    """
+    if not fin or not fin.get("ok"):
+        return []
+
+    anomalies: list[dict[str, str]] = []
+    report_label = fin.get("report_label") or "最新一期"
+    net_p = fin.get("net_profit")
+    prev_net_p = fin.get("prev_net_profit")
+    net_p_yoy = fin.get("net_profit_yoy")
+    deduct = fin.get("deduct_profit")
+    deduct_yoy = fin.get("deduct_profit_yoy")
+    rev_yoy = fin.get("revenue_yoy")
+    ocf = fin.get("ocf")
+    monetary = fin.get("monetary_funds")
+    short_debt = fin.get("short_debt")
+    has_debt_detail = bool(fin.get("has_debt_detail"))
+    gross_margin = fin.get("gross_margin")
+    prev_gross_margin = fin.get("prev_gross_margin")
+    impairment = fin.get("impairment_loss")
+    parent_eq = fin.get("parent_equity")
+    annual_history: list[dict[str, Any]] = fin.get("annual_history") or []
+    pe_ttm = _num(constituent.get("pe_ttm"))
+
+    # ------------------------------------------------------------------
+    # 1. 上年或当期亏损 / 连续亏损 / 财务大洗澡基数陷阱
+    # ------------------------------------------------------------------
+    prev_yr = annual_history[0] if len(annual_history) >= 1 else None
+    prev2_yr = annual_history[1] if len(annual_history) >= 2 else None
+    prev_yr_loss = bool(prev_yr and prev_yr.get("net_profit") is not None and prev_yr["net_profit"] < 0)
+    prev2_yr_loss = bool(prev2_yr and prev2_yr.get("net_profit") is not None and prev2_yr["net_profit"] < 0)
+    prev_yr_deduct_loss = bool(
+        prev_yr and prev_yr.get("deduct_profit") is not None and prev_yr["deduct_profit"] < 0
+    )
+    cur_loss = bool(net_p is not None and net_p < 0)
+    cur_deduct_loss = bool(deduct is not None and deduct < 0)
+
+    if cur_loss and prev_yr_loss and prev_yr is not None:
+        anomalies.append(
+            _make_anomaly(
+                aid="annual_or_current_loss",
+                category="跨期盈利",
+                severity="critical",
+                title="上年与当期连续亏损",
+                metric=f"{prev_yr['year']}亏 · 当期亏",
+                evidence=(
+                    f"{prev_yr['year']}年报归母净利 {_fmt_amt(prev_yr['net_profit'])}，"
+                    f"{report_label}继续亏损 {_fmt_amt(net_p)}，盈利能力持续恶化。"
+                ),
+                action_tip="连续亏损标的传统市盈率(PE)已失效且面临退市/融资稀释风险，小白切勿仅凭股价低就抄底。",
+            )
+        )
+    elif prev_yr_loss and prev_yr is not None:
+        consec_note = (
+            f"（且 {prev2_yr['year']}年报亦亏损 {_fmt_amt(prev2_yr['net_profit'])}）"
+            if (prev2_yr_loss and prev2_yr is not None)
+            else ""
+        )
+        anomalies.append(
+            _make_anomaly(
+                aid="annual_or_current_loss",
+                category="跨期盈利",
+                severity="critical",
+                title=f"上年({prev_yr['year']})发生亏损",
+                metric=f"{prev_yr['year']}年 {_fmt_amt(prev_yr['net_profit'])}",
+                evidence=(
+                    f"{prev_yr['year']}年报归母净利为负（{_fmt_amt(prev_yr['net_profit'])}）{consec_note}，"
+                    f"{report_label}归母净利 {_fmt_amt(net_p)}。"
+                ),
+                action_tip="上年亏损会导致今年同比增速与PE严重失真（常见于周期谷底或“财务大洗澡”），需至少核实2个季度扣非稳定转正再评估。",
+            )
+        )
+    elif cur_loss:
+        anomalies.append(
+            _make_anomaly(
+                aid="annual_or_current_loss",
+                category="跨期盈利",
+                severity="critical",
+                title=f"当期({report_label})转亏",
+                metric=f"归母 {_fmt_amt(net_p)}",
+                evidence=(
+                    f"{report_label}归母净利跌入亏损（{_fmt_amt(net_p)}）"
+                    f"{f'，扣非净利 {_fmt_amt(deduct)}' if deduct is not None else ''}。"
+                ),
+                action_tip="业绩由盈转亏往往伴随行业拐点或大额减值，建议先翻看当期公告查明亏损是周期性还是一次性计提。",
+            )
+        )
+    elif prev_yr_deduct_loss and prev_yr is not None:
+        anomalies.append(
+            _make_anomaly(
+                aid="annual_or_current_loss",
+                category="跨期盈利",
+                severity="warning",
+                title=f"上年({prev_yr['year']})主业扣非亏损",
+                metric=f"上年扣非 {_fmt_amt(prev_yr['deduct_profit'])}",
+                evidence=(
+                    f"{prev_yr['year']}年报账面微利 {_fmt_amt(prev_yr['net_profit'])}，但剔除补贴/卖资产后主业扣非实亏 {_fmt_amt(prev_yr['deduct_profit'])}。"
+                ),
+                action_tip="上年主业实际在亏钱，今年同比数据基数偏虚，看业绩要以「扣非净利绝对额」为准而非表观增速。",
+            )
+        )
+
+    # ------------------------------------------------------------------
+    # 2. 净利润增长异常（暴增 / 低基数扭亏 / 净利增速远超营收）
+    # ------------------------------------------------------------------
+    if net_p is not None and net_p > 0:
+        prev_was_loss_or_tiny = prev_net_p is not None and prev_net_p <= 0
+        if prev_was_loss_or_tiny:
+            anomalies.append(
+                _make_anomaly(
+                    aid="profit_surge_distortion",
+                    category="增速失真",
+                    severity="warning",
+                    title="去年同期亏损导致今年表观暴增",
+                    metric="扭亏 · 基数极低",
+                    evidence=(
+                        f"去年同期归母净利亏损 {_fmt_amt(prev_net_p)}，{report_label}扭亏至 {_fmt_amt(net_p)}"
+                        f"{f'（同期营收同比 {_fmt_pct_sign(rev_yoy)}）' if rev_yoy is not None else ''}。"
+                    ),
+                    action_tip="从亏损到盈利的同比百分比没有参考意义，重点看营收是否在同步扩张以及毛利率是否真正修复。",
+                )
+            )
+        elif net_p_yoy is not None and net_p_yoy >= 80.0:
+            rev_modest = rev_yoy is not None and rev_yoy < 25.0
+            huge_gap = rev_yoy is not None and (net_p_yoy >= max(rev_yoy * 3.0, rev_yoy + 60.0))
+            if rev_modest:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="profit_surge_distortion",
+                        category="增速失真",
+                        severity="warning",
+                        title="净利润异常暴增，营收并未同步放大",
+                        metric=f"净利+{net_p_yoy:.0f}% vs 营收{_fmt_pct_sign(rev_yoy)}",
+                        evidence=(
+                            f"{report_label}归母净利同比 {_fmt_pct_sign(net_p_yoy)}，但营收仅 {_fmt_pct_sign(rev_yoy)}"
+                            f"{f'（扣非同比 {_fmt_pct_sign(deduct_yoy)}）' if deduct_yoy is not None else ''}，增速出现明显剪刀差。"
+                        ),
+                        action_tip="利润涨得比收入快好几倍，常源于去年低基数、降本或一次性收益，切忌按此增速线性外推明年利润。",
+                    )
+                )
+            elif huge_gap or net_p_yoy >= 120.0:
+                sev = "warning" if net_p_yoy >= 200.0 else "info"
+                anomalies.append(
+                    _make_anomaly(
+                        aid="profit_surge_distortion",
+                        category="增速失真",
+                        severity=sev,
+                        title="业绩弹性暴增 · 防景气高点线性外推",
+                        metric=f"净利+{net_p_yoy:.0f}% vs 营收{_fmt_pct_sign(rev_yoy)}",
+                        evidence=(
+                            f"{report_label}归母净利同比 +{net_p_yoy:.1f}%、营收同比 {_fmt_pct_sign(rev_yoy)}，利润弹性远高于常态增速。"
+                        ),
+                        action_tip="爆发式高增长往往伴随行业涨价或扩产周期，需警惕订单见顶后估值与业绩“戴维斯双杀”，不宜把爆发年当常态估价。",
+                    )
+                )
+
+    # ------------------------------------------------------------------
+    # 3. 营收或利润断崖式下滑（防盲目接飞刀）
+    # ------------------------------------------------------------------
+    if not cur_loss:
+        rev_drop_hard = rev_yoy is not None and rev_yoy <= -15.0
+        prof_drop_hard = (net_p_yoy is not None and net_p_yoy <= -35.0) or (
+            deduct_yoy is not None and deduct_yoy <= -40.0
+        )
+        prof_halved = (net_p_yoy is not None and net_p_yoy <= -45.0) or (
+            deduct_yoy is not None and deduct_yoy <= -50.0
+        )
+        if rev_drop_hard and prof_drop_hard:
+            anomalies.append(
+                _make_anomaly(
+                    aid="earnings_cliff",
+                    category="业绩失速",
+                    severity="critical",
+                    title="营收与利润双双断崖下滑",
+                    metric=f"营收{rev_yoy:.0f}% · 净利{_fmt_pct_sign(net_p_yoy)}",
+                    evidence=(
+                        f"{report_label}营收同比 {_fmt_pct_sign(rev_yoy)}，归母净利同比 {_fmt_pct_sign(net_p_yoy)}"
+                        f"{f'（扣非 {_fmt_pct_sign(deduct_yoy)}）' if deduct_yoy is not None else ''}，需求与盈利同步收缩。"
+                    ),
+                    action_tip="量价齐跌说明行业或竞争力正处下行通道，不要因为股价回撤大就急着补仓，需等待单季营收企稳拐点。",
+                )
+            )
+        elif prof_halved:
+            worst_lbl = "扣非净利" if (deduct_yoy is not None and (net_p_yoy is None or deduct_yoy < net_p_yoy)) else "归母净利"
+            worst_val = deduct_yoy if worst_lbl == "扣非净利" else net_p_yoy
+            anomalies.append(
+                _make_anomaly(
+                    aid="earnings_cliff",
+                    category="业绩失速",
+                    severity="critical",
+                    title=f"{worst_lbl}近乎腰斩",
+                    metric=f"{worst_lbl} {worst_val:.0f}%",
+                    evidence=(
+                        f"{report_label}归母净利同比 {_fmt_pct_sign(net_p_yoy)}"
+                        f"{f'、扣非同比 {_fmt_pct_sign(deduct_yoy)}' if deduct_yoy is not None else ''}"
+                        f"{f'（营收 {_fmt_pct_sign(rev_yoy)}）' if rev_yoy is not None else ''}，盈利大幅缩水。"
+                    ),
+                    action_tip="净利润腰斩会让动态市盈率翻倍，原来的估值锚已失效，需重新核实下跌是否由不可逆的行业降价引起。",
+                )
+            )
+        elif rev_yoy is not None and rev_yoy <= -20.0:
+            anomalies.append(
+                _make_anomaly(
+                    aid="earnings_cliff",
+                    category="业绩失速",
+                    severity="warning",
+                    title="营业收入显著萎缩超两成",
+                    metric=f"营收 {rev_yoy:.1f}%",
+                    evidence=(
+                        f"{report_label}营收同比下滑 {rev_yoy:.1f}%，下游订单或产品价格面临明显压力。"
+                    ),
+                    action_tip="营收是利润的源头；即便短期靠压费用保住利润，若营收持续萎缩也难以支撑长期上涨。",
+                )
+            )
+
+    # ------------------------------------------------------------------
+    # 4. 主业扣非与账面利润严重背离（含正/负双向非经常性）
+    # ------------------------------------------------------------------
+    if net_p is not None and net_p > 0 and deduct is not None:
+        if cur_deduct_loss:
+            anomalies.append(
+                _make_anomaly(
+                    aid="non_recurring_gap",
+                    category="利润质量",
+                    severity="critical",
+                    title="账面盈利但主业扣非实际亏损",
+                    metric=f"扣非 {_fmt_amt(deduct)}",
+                    evidence=(
+                        f"{report_label}归母净利看似盈利 {_fmt_amt(net_p)}，但扣除政府补助、卖资产等非经常项后主业实亏 {_fmt_amt(deduct)}。"
+                    ),
+                    action_tip="这是典型“表观盈利幻觉”：主营业务不赚钱全靠外快粉饰，小白极易被正的PE迷惑，务必高度回避。",
+                )
+            )
+        else:
+            non_rec_share = ((net_p - deduct) / net_p) * 100.0
+            if non_rec_share >= 35.0:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="non_recurring_gap",
+                        category="利润质量",
+                        severity="warning",
+                        title="超三成利润依赖非经常性外快",
+                        metric=f"非经常占 {non_rec_share:.0f}%",
+                        evidence=(
+                            f"{report_label}归母净利 {_fmt_amt(net_p)}，扣非净利仅 {_fmt_amt(deduct)}，约 {non_rec_share:.0f}% 来自补贴、理财或处置资产。"
+                        ),
+                        action_tip="非经常性收益明年未必再有，估值时应把这部分水分挤掉，按扣非净利润重新算真实市盈率。",
+                    )
+                )
+            elif deduct > net_p * 1.4 and (deduct - net_p) >= 5e7:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="non_recurring_gap",
+                        category="利润质量",
+                        severity="info",
+                        title="一次性非经常损失压低了表观利润",
+                        metric=f"扣非高于归母 {((deduct / net_p) - 1) * 100:.0f}%",
+                        evidence=(
+                            f"{report_label}主业扣非净利达 {_fmt_amt(deduct)}，明显高于表观归母净利 {_fmt_amt(net_p)}。"
+                        ),
+                        action_tip="说明当期有一笔非主业的一次性损失（如公允价值波动或资产处置）拖累了账面数字，主业其实比表面更健康，别被错杀误导。",
+                    )
+                )
+
+    # ------------------------------------------------------------------
+    # 5. 利润与经营现金流背离（区分年报结构性失血 vs 季报年底回款季节性）
+    # ------------------------------------------------------------------
+    is_interim = any(k in report_label for k in ("一季报", "中报", "三季报"))
+    debt_ratio = fin.get("debt_ratio")
+    if net_p is not None and net_p >= 5e7 and ocf is not None:
+        if ocf < 0:
+            severe_bleed = (not is_interim) or (abs(ocf) >= net_p * 1.2 and (debt_ratio is None or debt_ratio >= 55.0))
+            if severe_bleed:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="profit_cash_divergence",
+                        category="现金质量",
+                        severity="critical",
+                        title="账面赚钱但经营现金流倒流",
+                        metric=f"OCF {_fmt_amt(ocf)}",
+                        evidence=(
+                            f"{report_label}账面归母净利 +{_fmt_amt(net_p)}，但经营现金流净额为负（{_fmt_amt(ocf)}），赚的钱没回到公司账户。"
+                        ),
+                        action_tip="利润为正但大额失血且杠杆偏高，需高度警惕回款恶化、垫资扩张或纸面利润，务必核实年报现金流。",
+                    )
+                )
+            else:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="profit_cash_divergence",
+                        category="现金质量",
+                        severity="info",
+                        title="当期现金流为负 · 关注年底回款节奏",
+                        metric=f"{report_label} OCF {_fmt_amt(ocf)}",
+                        evidence=(
+                            f"{report_label}归母净利 +{_fmt_amt(net_p)}，但经营现金流净额暂为 {_fmt_amt(ocf)}（电网/基建类企业常见年底集中结算）。"
+                        ),
+                        action_tip="若是电网、基建或政企订单行业，多在四季度集中收款；若年报现金流仍为负则属于真隐患。",
+                    )
+                )
+        else:
+            ocf_ratio = ocf / net_p
+            ratio_limit = 0.30 if is_interim else 0.50
+            if ocf_ratio < ratio_limit:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="profit_cash_divergence",
+                        category="现金质量",
+                        severity="warning",
+                        title="利润收现偏弱（净现比过低）",
+                        metric=f"净现比 {ocf_ratio:.2f}x",
+                        evidence=(
+                            f"{report_label}归母净利 {_fmt_amt(net_p)}，经营现金流仅 {_fmt_amt(ocf)}，每赚1元纸面利润只收回 {ocf_ratio:.2f}元现金。"
+                        ),
+                        action_tip="健康公司年化净现比通常≥0.8；长期偏低意味着利润大量沉淀在应收账款或存货里，要盯紧回款节奏。",
+                    )
+                )
+
+    # ------------------------------------------------------------------
+    # 6. 毛利率剧烈跳水或异常飙升（护城河体温计）
+    # ------------------------------------------------------------------
+    if gross_margin is not None and prev_gross_margin is not None:
+        gm_delta = gross_margin - prev_gross_margin
+        if gm_delta <= -5.0:
+            anomalies.append(
+                _make_anomaly(
+                    aid="gross_margin_shock",
+                    category="盈利能力",
+                    severity="warning",
+                    title="毛利率同比剧烈跳水",
+                    metric=f"毛利率 {gm_delta:+.1f}pct",
+                    evidence=(
+                        f"{report_label}销售毛利率由去年同期的 {prev_gross_margin:.1f}% 降至 {gross_margin:.1f}%（骤降 {abs(gm_delta):.1f} 个百分点）。"
+                    ),
+                    action_tip="毛利率大幅下滑往往意味着行业打响价格战、产品降价或上游原材料飙升，需确认护城河是否受损。",
+                )
+            )
+        elif gm_delta >= 8.0:
+            anomalies.append(
+                _make_anomaly(
+                    aid="gross_margin_shock",
+                    category="盈利能力",
+                    severity="info",
+                    title="毛利率同比异常飙升",
+                    metric=f"毛利率 +{gm_delta:.1f}pct",
+                    evidence=(
+                        f"{report_label}销售毛利率由去年同期的 {prev_gross_margin:.1f}% 飙升至 {gross_margin:.1f}%（上升 {gm_delta:.1f} 个百分点）。"
+                    ),
+                    action_tip="毛利率短期大涨需分辨是「高端新品放量」还是「周期品/原料短期红利」，后者往往难以长期维持。",
+                )
+            )
+
+    # ------------------------------------------------------------------
+    # 7. 大额资产或信用减值吞噬利润（坏账/存货/商誉爆雷前兆）
+    # ------------------------------------------------------------------
+    if impairment is not None and impairment >= 5e7:
+        imp_to_profit = (impairment / abs(net_p)) if (net_p is not None and abs(net_p) >= 1e7) else None
+        imp_to_eq = (impairment / parent_eq) if (parent_eq is not None and parent_eq > 0) else None
+        if (imp_to_profit is not None and imp_to_profit >= 0.25) or (imp_to_eq is not None and imp_to_eq >= 0.025):
+            metric_txt = (
+                f"减值 {_fmt_amt(impairment)} (占净利{min(999, round(imp_to_profit * 100))}%)"
+                if imp_to_profit is not None
+                else f"减值 {_fmt_amt(impairment)}"
+            )
+            anomalies.append(
+                _make_anomaly(
+                    aid="impairment_shock",
+                    category="资产质量",
+                    severity="warning",
+                    title="大额资产/信用减值吞噬利润",
+                    metric=metric_txt,
+                    evidence=(
+                        f"{report_label}计提资产与信用减值合计约 {_fmt_amt(impairment)}"
+                        f"{f'，相当于同期净利润的 {min(999, round(imp_to_profit * 100))}%' if imp_to_profit is not None else ''}。"
+                    ),
+                    action_tip="大额减值通常来自应收坏账、存货跌价或商誉减值，且常在年报集中出清；需确认是否还有未计提完的包袱。",
+                )
+            )
+
+    # ------------------------------------------------------------------
+    # 8. 一年内短期偿债悬崖（将当期经营现金流年化至12个月，与1年内短债同口径对比）
+    # ------------------------------------------------------------------
+    ocf_ann_mult = 4.0 if "一季报" in report_label else (2.0 if "中报" in report_label else (4.0 / 3.0 if "三季报" in report_label else 1.0))
+    ann_ocf = (ocf * ocf_ann_mult) if ocf is not None else None
+    fcf = fin.get("fcf")
+    if has_debt_detail and monetary is not None and short_debt is not None and short_debt >= 1e8:
+        cash_to_short = monetary / short_debt
+        cash_plus_ocf_cov = (monetary + max(0.0, ann_ocf or 0.0)) / short_debt
+        ocf_self_cov = (ann_ocf / short_debt) if (ann_ocf is not None and ann_ocf > 0) else 0.0
+        strong_cash_cow = bool(fcf is not None and fcf > 0 and ocf_self_cov >= 0.75)
+
+        if cash_to_short < 0.95 and not (ann_ocf is not None and ann_ocf > 0 and cash_plus_ocf_cov >= 1.2):
+            if strong_cash_cow:
+                if cash_to_short < 0.5:
+                    anomalies.append(
+                        _make_anomaly(
+                            aid="short_debt_cliff",
+                            category="短期偿债",
+                            severity="info",
+                            title="短债滚存模式 · 靠充沛现金流覆盖",
+                            metric=f"现金短债比 {cash_to_short:.2f}x · 造血强",
+                            evidence=(
+                                f"账面货币资金 {_fmt_amt(monetary)} 低于一年内短债 {_fmt_amt(short_debt)}，但年化经营回款约 {_fmt_amt(ann_ocf)} 且自由现金流为正（+{_fmt_amt(fcf)}）。"
+                            ),
+                            action_tip="水电、公用事业与优质央企常刻意少留闲置现金、滚动低息超短融来提升资金效率，属稳健滚存而非流动性危机。",
+                        )
+                    )
+            elif cash_to_short < 0.6 and (ann_ocf is None or ann_ocf <= 0 or cash_plus_ocf_cov < 0.9):
+                anomalies.append(
+                    _make_anomaly(
+                        aid="short_debt_cliff",
+                        category="短期偿债",
+                        severity="critical",
+                        title="短期偿债悬崖（现金与回款均难覆盖短债）",
+                        metric=f"现金短债比 {cash_to_short:.2f}x",
+                        evidence=(
+                            f"账面货币资金 {_fmt_amt(monetary)}，但一年内到期有息短债高达 {_fmt_amt(short_debt)}（覆盖率 {cash_to_short * 100:.0f}%），叠加年化经营回款仍不足覆盖。"
+                        ),
+                        action_tip="一年内集中到期的硬债务远超账面现金与造血能力，高度依赖银行续贷或再融资，需严防流动性紧张或增发摊薄。",
+                    )
+                )
+            else:
+                anomalies.append(
+                    _make_anomaly(
+                        aid="short_debt_cliff",
+                        category="短期偿债",
+                        severity="warning",
+                        title="账面现金低于一年内到期短债",
+                        metric=f"现金短债比 {cash_to_short:.2f}x",
+                        evidence=(
+                            f"货币资金 {_fmt_amt(monetary)} 低于一年内到期短债 {_fmt_amt(short_debt)}（覆盖率 {cash_to_short * 100:.0f}%），现金与年化经营回款合计覆盖 {cash_plus_ocf_cov:.2f} 倍。"
+                        ),
+                        action_tip="安全线一般看现金短债比≥1.0；央国企融资顺畅风险较低，民企则需重点留意资金链与续贷节奏。",
+                    )
+                )
+
+    # ------------------------------------------------------------------
+    # 9. 透支分红 / 假高股息陷阱
+    # ------------------------------------------------------------------
+    if payout_ratio is not None and payout_ratio > 100.0:
+        anomalies.append(
+            _make_anomaly(
+                aid="dividend_overdraft",
+                category="分红持续性",
+                severity="warning",
+                title="分红率超100% · 警惕吃老本分红",
+                metric=f"{payout_year or '上'}年分红率 {payout_ratio:.0f}%",
+                evidence=(
+                    f"{payout_year or '上一完整'}年度现金分红总额超过当年归母净利润（分红率 {payout_ratio:.1f}%），超出部分需动用留存现金或举债。"
+                ),
+                action_tip="分红超过当年所赚利润不可长期持续（除非账面净现金极其充裕），别把一次性特别高息当成永久年金。",
+            )
+        )
+    elif div_yield_live >= 4.0 and (
+        (net_p_yoy is not None and net_p_yoy <= -20.0)
+        or (deduct_yoy is not None and deduct_yoy <= -25.0)
+    ):
+        anomalies.append(
+            _make_anomaly(
+                aid="dividend_overdraft",
+                category="分红持续性",
+                severity="warning",
+                title="警惕“假高股息”：利润下滑恐砍分红",
+                metric=f"股息 {div_yield_live:.1f}% · 净利{_fmt_pct_sign(net_p_yoy)}",
+                evidence=(
+                    f"当前静态股息率虽达 {div_yield_live:.2f}%，但该数字按历史派息算，而{report_label}净利润同比已下滑 {_fmt_pct_sign(net_p_yoy)}。"
+                ),
+                action_tip="高股息常见于股价大跌之后；若今年利润缩水，来年分红金额大概率同步下调，切忌“贪了股息亏了本金”。",
+            )
+        )
+
+    # ------------------------------------------------------------------
+    # 10. 低PE周期顶陷阱 / 高PE业绩透支
+    # ------------------------------------------------------------------
+    if pe_ttm is not None:
+        if 0 < pe_ttm <= 12.0 and rev_yoy is not None and rev_yoy <= -5.0 and net_p_yoy is not None and net_p_yoy <= -15.0:
+            anomalies.append(
+                _make_anomaly(
+                    aid="valuation_trap",
+                    category="估值错觉",
+                    severity="info",
+                    title="警惕“低PE周期陷阱”",
+                    metric=f"PE {pe_ttm:.1f}x · 业绩下行",
+                    evidence=(
+                        f"静态市盈率仅 {pe_ttm:.1f} 倍看似很便宜，但营收({_fmt_pct_sign(rev_yoy)})与净利({_fmt_pct_sign(net_p_yoy)})已同步走弱。"
+                    ),
+                    action_tip="周期股在景气顶点时PE最低、最像便宜货；一旦利润继续回落，低PE会迅速被动抬高，应结合PB与行业供需位置判断。",
+                )
+            )
+        elif pe_ttm >= 60.0 and ((rev_yoy is not None and rev_yoy < 15.0) or (net_p_yoy is not None and net_p_yoy < 0)):
+            anomalies.append(
+                _make_anomaly(
+                    aid="valuation_trap",
+                    category="估值错觉",
+                    severity="warning",
+                    title="高PE估值透支 · 增速难以匹配",
+                    metric=f"PE {pe_ttm:.1f}x",
+                    evidence=(
+                        f"当前估值高达 {pe_ttm:.1f} 倍PE，但最新营收同比 {_fmt_pct_sign(rev_yoy)}、净利同比 {_fmt_pct_sign(net_p_yoy)}，业绩兑现度偏弱。"
+                    ),
+                    action_tip="高估值对业绩容错率极低，一旦增速不及预期极易出现估值回撤，小白切忌在缺乏安全边际时重仓追涨。",
+                )
+            )
+
+    anomalies.sort(key=lambda a: _SEVERITY_RANK.get(a["severity"], 9))
+    return anomalies
+

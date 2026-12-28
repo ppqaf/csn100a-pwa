@@ -907,7 +907,7 @@ def run_full_pipeline(
         conn_fin.close()
 
     audits_by_code: dict[str, dict[str, Any]] = {}
-    safety_counts = {"safe": 0, "warning": 0, "danger": 0}
+    safety_counts = {"safe": 0, "warning": 0, "danger": 0, "with_anomaly": 0, "critical_anomaly": 0}
 
     def _calc_ann_vol_60d(stock_code: str) -> float | None:
         recent_dates = ordered_dates[-61:]
@@ -954,7 +954,7 @@ def run_full_pipeline(
         else:
             sc["flat_count"] += 1
 
-        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + WACC + 30Y bond spread + business logic)
+        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + 10 anomaly dimensions + WACC + 30Y spread)
         c_with_sec = {**c, "sector_name": sectors_meta[sec]["name"]}
         audit_obj = evaluate_stock_safety(
             constituent=c_with_sec,
@@ -967,6 +967,10 @@ def run_full_pipeline(
         )
         audits_by_code[code] = audit_obj
         safety_counts[audit_obj["level"]] = safety_counts.get(audit_obj["level"], 0) + 1
+        if audit_obj["anomaly_count"] > 0:
+            safety_counts["with_anomaly"] += 1
+        if audit_obj["critical_anomaly_count"] > 0:
+            safety_counts["critical_anomaly"] += 1
 
         constituents_export.append(
             {
@@ -997,6 +1001,8 @@ def run_full_pipeline(
                 "safety_level": audit_obj["level"],
                 "safety_pass": audit_obj["pass_count"],
                 "safety_red": audit_obj["red_count"],
+                "anomaly_count": audit_obj["anomaly_count"],
+                "critical_anomaly_count": audit_obj["critical_anomaly_count"],
                 "turnover_yi": round(stock_turn_yi, 2),
                 "float_mcap_yi": round(q.float_mcap_yi, 2),
                 "is_suspended": bool(b["is_suspended"]),
