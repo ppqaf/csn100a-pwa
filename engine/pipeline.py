@@ -907,7 +907,14 @@ def run_full_pipeline(
         conn_fin.close()
 
     audits_by_code: dict[str, dict[str, Any]] = {}
-    safety_counts = {"safe": 0, "warning": 0, "danger": 0, "with_anomaly": 0, "critical_anomaly": 0}
+    safety_counts = {
+        "safe": 0,
+        "warning": 0,
+        "danger": 0,
+        "with_anomaly": 0,
+        "critical_anomaly": 0,
+        "below_net_asset": 0,
+    }
     ownership_counts = {"central_soe": 0, "local_soe": 0, "private": 0, "public": 0}
 
     def _calc_ann_vol_60d(stock_code: str) -> float | None:
@@ -955,7 +962,7 @@ def run_full_pipeline(
         else:
             sc["flat_count"] += 1
 
-        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + 10 anomaly dimensions + ownership + WACC + 30Y spread)
+        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + 10 anomaly dimensions + ownership + PB + WACC + 30Y spread)
         c_with_sec = {**c, "sector_name": sectors_meta[sec]["name"]}
         audit_obj = evaluate_stock_safety(
             constituent=c_with_sec,
@@ -965,6 +972,7 @@ def run_full_pipeline(
             cn10y=bond_yields["cn10y"],
             cn30y=bond_yields["cn30y"],
             business_profiles=business_profiles,
+            quote_pb=q.pb if latest_date == latest_quote_date else None,
         )
         audits_by_code[code] = audit_obj
         safety_counts[audit_obj["level"]] = safety_counts.get(audit_obj["level"], 0) + 1
@@ -972,6 +980,8 @@ def run_full_pipeline(
             safety_counts["with_anomaly"] += 1
         if audit_obj["critical_anomaly_count"] > 0:
             safety_counts["critical_anomaly"] += 1
+        if audit_obj["is_below_net_asset"]:
+            safety_counts["below_net_asset"] += 1
         o_type = audit_obj["ownership_type"]
         ownership_counts[o_type] = ownership_counts.get(o_type, 0) + 1
 
@@ -1000,6 +1010,8 @@ def run_full_pipeline(
                 "point_contribution": round(pt_contrib, 3),
                 "purity": c["purity"],
                 "pe_ttm": c["pe_ttm"],
+                "pb_ratio": audit_obj["pb_ratio"],
+                "is_below_net_asset": audit_obj["is_below_net_asset"],
                 "dividend_yield": audit_obj["dividend_yield"],
                 "payout_ratio": audit_obj["payout_ratio"],
                 "spread_30y": audit_obj["spread_30y"],

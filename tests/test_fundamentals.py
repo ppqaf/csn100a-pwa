@@ -282,4 +282,35 @@ def test_classify_ownership_all_enterprise_types():
     assert "中兴新通讯有限公司" in pub["summary"]
 
 
+def test_below_net_asset_pb_tagging():
+    base_c = {
+        "code": "601668",
+        "name": "中国建筑",
+        "sector": "S3",
+        "sector_name": "建筑国央企",
+        "sub_segment": "建筑央企",
+        "pe_ttm": 6.8,
+        "dividend_yield": 5.5,
+    }
+    fin_ok = {"ok": True, "bvps": 12.11}
 
+    # Live quote PB < 1.0 -> 破净
+    res_low = evaluate_stock_safety(base_c, fin_ok, price=4.90, ann_vol_60d=22.0, cn10y=1.8, cn30y=1.9, business_profiles={}, quote_pb=0.40)
+    assert res_low["pb_ratio"] == 0.40
+    assert res_low["bvps"] == 12.11
+    assert res_low["is_below_net_asset"] is True
+
+    # Boundary PB == 1.00 -> NOT 破净
+    res_one = evaluate_stock_safety(base_c, fin_ok, price=12.11, ann_vol_60d=22.0, cn10y=1.8, cn30y=1.9, business_profiles={}, quote_pb=1.00)
+    assert res_one["pb_ratio"] == 1.0
+    assert res_one["is_below_net_asset"] is False
+
+    # Fallback to price / bvps when quote_pb is None
+    res_fb = evaluate_stock_safety(base_c, fin_ok, price=4.90, ann_vol_60d=22.0, cn10y=1.8, cn30y=1.9, business_profiles={}, quote_pb=None)
+    assert res_fb["pb_ratio"] == 0.40
+    assert res_fb["is_below_net_asset"] is True
+
+    # Negative BVPS & no quote_pb -> never mislabeled as 破净
+    res_neg = evaluate_stock_safety(base_c, {"ok": True, "bvps": -2.5}, price=5.0, ann_vol_60d=22.0, cn10y=1.8, cn30y=1.9, business_profiles={}, quote_pb=None)
+    assert res_neg["pb_ratio"] is None
+    assert res_neg["is_below_net_asset"] is False

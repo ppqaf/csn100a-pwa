@@ -35,7 +35,7 @@ interface ToastState {
   tone: 'default' | 'error';
 }
 
-const CACHE_KEY = 'csn100a_bundle_v4';
+const CACHE_KEY = 'csn100a_bundle_v5';
 const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const TAB_INDEX: Record<AppTabKey, number> = {
   market: 0,

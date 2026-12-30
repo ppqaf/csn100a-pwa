@@ -22,6 +22,7 @@ export interface SafetyOverview {
   danger: number;
   with_anomaly?: number;
   critical_anomaly?: number;
+  below_net_asset?: number;
 }
 
 export interface OwnershipOverview {
@@ -261,6 +262,8 @@ export interface ConstituentItem {
   point_contribution: number;
   purity: number;
   pe_ttm: number;
+  pb_ratio?: number | null;
+  is_below_net_asset?: boolean;
   dividend_yield: number;
   payout_ratio?: number | null;
   spread_30y?: number | null;
@@ -346,6 +349,9 @@ export interface StockAuditDetail {
   wacc: number;
   roic_spread: number | null;
   wacc_basis: string;
+  pb_ratio?: number | null;
+  bvps?: number | null;
+  is_below_net_asset?: boolean;
   dividend_yield: number;
   ttm_dps: number;
   payout_ratio: number | null;

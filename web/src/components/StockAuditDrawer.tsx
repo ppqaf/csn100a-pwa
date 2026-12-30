@@ -328,6 +328,22 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                     {renderedAudit?.ownership_label ?? renderedStock.ownership_label}
                   </span>
                 )}
+                {(renderedAudit?.is_below_net_asset ?? renderedStock.is_below_net_asset) && (
+                  <span
+                    className="pb-badge"
+                    id="audit-pb-badge"
+                    title={
+                      renderedAudit?.bvps
+                        ? `市净率低于1倍 · 每股净资产 ¥${renderedAudit.bvps.toFixed(2)}`
+                        : '市净率低于1倍（破净）'
+                    }
+                  >
+                    破净
+                    {(renderedAudit?.pb_ratio ?? renderedStock.pb_ratio) != null
+                      ? ` ${fmtNum(renderedAudit?.pb_ratio ?? renderedStock.pb_ratio, 2)}x`
+                      : ''}
+                  </span>
+                )}
                 <span className="board-tag">
                   {renderedStock.sector} {renderedStock.sub_segment}
                 </span>
@@ -339,6 +355,25 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                 <span className={dirClass(renderedStock.change_pct)}>
                   {fmtSigned(renderedStock.change_pct, 2, '%')}
                 </span>
+                {(renderedAudit?.pb_ratio ?? renderedStock.pb_ratio) != null && (
+                  <>
+                    <span className="audit-meta-sep">·</span>
+                    <span
+                      className={
+                        (renderedAudit?.is_below_net_asset ?? renderedStock.is_below_net_asset)
+                          ? 'pb-meta-low'
+                          : undefined
+                      }
+                      title={
+                        renderedAudit?.bvps
+                          ? `最新每股净资产 BVPS ¥${renderedAudit.bvps.toFixed(2)}`
+                          : undefined
+                      }
+                    >
+                      PB {fmtNum(renderedAudit?.pb_ratio ?? renderedStock.pb_ratio, 2)}x
+                    </span>
+                  </>
+                )}
                 <span className="audit-meta-sep">·</span>
                 <span>权重 {fmtNum(renderedStock.current_weight, 2)}%</span>
                 <span className="audit-meta-sep">·</span>

@@ -720,6 +720,7 @@ def evaluate_stock_safety(
     cn10y: float,
     cn30y: float,
     business_profiles: dict[str, Any],
+    quote_pb: float | None = None,
 ) -> dict[str, Any]:
     """Run exact 6-Factor + 4-Fraud-Red-Flag audit + Dividend/30Y Bond Spread + Business Logic."""
     code = constituent["code"]
@@ -1223,10 +1224,16 @@ def evaluate_stock_safety(
             }
         )
 
-    # ---- ROIC vs Dynamic WACC ----
+    # ---- PB Ratio (Below-NAV Detection) & ROIC vs Dynamic WACC ----
     bvps = fin.get("bvps") if ok_fin else None
-    pb = (price / bvps) if (bvps and bvps > 0 and price > 0) else None
-    wacc_info = estimate_stock_wacc(cn10y, ann_vol_60d, debt_ratio, pb)
+    pb_raw = (
+        quote_pb
+        if (quote_pb is not None and quote_pb > 0)
+        else ((price / bvps) if (bvps and bvps > 0 and price > 0) else None)
+    )
+    pb_ratio = round(pb_raw, 2) if (pb_raw is not None and pb_raw > 0) else None
+    is_below_net_asset = bool(pb_ratio is not None and 0 < pb_ratio < 1.0)
+    wacc_info = estimate_stock_wacc(cn10y, ann_vol_60d, debt_ratio, pb_ratio)
     wacc = wacc_info["wacc"]
 
     roic_raw = fin.get("roic") if ok_fin else None
@@ -1339,6 +1346,9 @@ def evaluate_stock_safety(
         "wacc": wacc,
         "roic_spread": roic_spread,
         "wacc_basis": wacc_info["basis"],
+        "pb_ratio": pb_ratio,
+        "bvps": round(bvps, 2) if (bvps is not None and bvps > 0) else None,
+        "is_below_net_asset": is_below_net_asset,
         "dividend_yield": div_yield_live,
         "ttm_dps": ttm_dps,
         "payout_ratio": payout_ratio,

@@ -56,6 +56,22 @@ function OwnershipBadge({
   );
 }
 
+function BelowNavBadge({ pb, active }: { pb?: number | null; active?: boolean }) {
+  if (!active) return null;
+  return (
+    <span
+      className="pb-badge"
+      title={
+        pb !== undefined && pb !== null
+          ? `破净 · 市净率 PB ${pb.toFixed(2)}x（低于1倍每股净资产）`
+          : '破净 · 市净率 PB 低于1倍'
+      }
+    >
+      破净
+    </span>
+  );
+}
+
 function SafetyBadge({ item }: { item: ConstituentItem }) {
   const level = item.safety_level;
   const score = item.safety_score;
@@ -97,8 +113,14 @@ export function ConstituentsPanel({
   const [query, setQuery] = useState('');
   const [safetyFilter, setSafetyFilter] = useState<SafetyFilter>('ALL');
   const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('ALL');
+  const [belowNavOnly, setBelowNavOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortKey>('point_contribution');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+
+  const belowNavCount = useMemo(
+    () => safetyOverview?.below_net_asset ?? items.filter((it) => it.is_below_net_asset).length,
+    [safetyOverview, items]
+  );
 
   const maxAbsContrib = useMemo(
     () => Math.max(...sectors.map((s) => Math.abs(s.point_contribution)), 0.1),
@@ -119,6 +141,7 @@ export function ConstituentsPanel({
     const list = items.filter((item) => {
       if (!compact && selectedSector !== 'ALL' && item.sector !== selectedSector) return false;
       if (!compact && ownershipFilter !== 'ALL' && item.ownership_type !== ownershipFilter) return false;
+      if (!compact && belowNavOnly && !item.is_below_net_asset) return false;
       if (!compact && safetyFilter !== 'ALL') {
         if (safetyFilter === 'CRITICAL_ANOMALY') {
           if ((item.critical_anomaly_count ?? 0) <= 0) return false;
@@ -133,7 +156,8 @@ export function ConstituentsPanel({
           item.sub_segment.toLowerCase().includes(q) ||
           item.csi_l2.toLowerCase().includes(q) ||
           (item.ownership_label ?? '').toLowerCase().includes(q) ||
-          (item.actual_controller ?? '').toLowerCase().includes(q)
+          (item.actual_controller ?? '').toLowerCase().includes(q) ||
+          (item.is_below_net_asset && ('破净'.includes(q) || q === 'pb'))
         );
       }
       return true;
@@ -149,12 +173,13 @@ export function ConstituentsPanel({
       const bv = b[sortBy] ?? -999;
       return (bv - av) * mult;
     });
-  }, [items, selectedSector, ownershipFilter, safetyFilter, query, sortBy, sortDir, compact]);
+  }, [items, selectedSector, ownershipFilter, belowNavOnly, safetyFilter, query, sortBy, sortDir, compact]);
 
   const displayed = compact ? filtered.slice(0, 6) : filtered;
   const hasFilter =
     selectedSector !== 'ALL' ||
     ownershipFilter !== 'ALL' ||
+    belowNavOnly ||
     safetyFilter !== 'ALL' ||
     query.trim().length > 0;
 
@@ -360,9 +385,23 @@ export function ConstituentsPanel({
               </div>
             )}
 
-            {/* Enterprise Ownership Quick-Filter Chips (央企 / 国企 / 民企 / 无实控) */}
+            {/* Valuation & Enterprise Ownership Quick-Filter Chips (破净 | 央企 / 国企 / 民企 / 无实控) */}
             {ownershipOverview && (
               <div className="chip-scroll" id="ownership-filter-bar">
+                {belowNavCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      id="filter-below-nav"
+                      className={`pill-btn ${belowNavOnly ? 'active-indigo' : ''}`}
+                      onClick={() => setBelowNavOnly((v) => !v)}
+                      title="仅看市净率 PB 低于 1 倍的破净成分股（可与央企/国企/民企组合筛选）"
+                    >
+                      破净 ({belowNavCount})
+                    </button>
+                    <span className="chip-sep" aria-hidden="true" />
+                  </>
+                )}
                 <button
                   type="button"
                   id="ownership-filter-all"
@@ -458,6 +497,7 @@ export function ConstituentsPanel({
                   setQuery('');
                   setSafetyFilter('ALL');
                   setOwnershipFilter('ALL');
+                  setBelowNavOnly(false);
                   onSelectSector('ALL');
                 }}
               >
@@ -561,6 +601,7 @@ export function ConstituentsPanel({
                             label={item.ownership_label}
                             controller={item.actual_controller}
                           />
+                          <BelowNavBadge pb={item.pb_ratio} active={item.is_below_net_asset} />
                           <span>
                             {item.code} · {item.sector} {item.sub_segment}
                           </span>

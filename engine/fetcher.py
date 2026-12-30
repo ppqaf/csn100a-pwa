@@ -37,6 +37,7 @@ class QuoteSnapshot:
     float_mcap_yi: float
     total_mcap_yi: float
     trade_date: str
+    pb: float | None = None
     is_suspended: bool = False
     source: str = "tencent"
 
@@ -99,6 +100,8 @@ def fetch_tencent_quotes(codes: list[str], timeout: float = 10.0) -> dict[str, Q
             turnover_pct = _safe_float(fields[38])
             float_mcap_yi = _safe_float(fields[44])
             total_mcap_yi = _safe_float(fields[45])
+            pb_raw = _safe_float(fields[46]) if len(fields) > 46 else 0.0
+            pb_val = round(pb_raw, 2) if pb_raw > 0 else None
             trade_date = _parse_tencent_date(fields[30])
 
             # Suspension / dirty packet guard (Section 3.3.4)
@@ -125,6 +128,7 @@ def fetch_tencent_quotes(codes: list[str], timeout: float = 10.0) -> dict[str, Q
                 float_mcap_yi=float_mcap_yi,
                 total_mcap_yi=total_mcap_yi,
                 trade_date=trade_date,
+                pb=pb_val,
                 is_suspended=is_suspended,
                 source="tencent",
             )
@@ -146,7 +150,7 @@ def fetch_eastmoney_quotes(codes: list[str], timeout: float = 10.0) -> dict[str,
         params = {
             "fltt": "2",
             "invt": "2",
-            "fields": "f12,f14,f2,f18,f17,f15,f16,f6,f8,f21,f20",
+            "fields": "f12,f14,f2,f18,f17,f15,f16,f6,f8,f21,f20,f23",
             "secids": secids,
         }
         resp = session.get(url, params=params, timeout=timeout)
@@ -161,6 +165,8 @@ def fetch_eastmoney_quotes(codes: list[str], timeout: float = 10.0) -> dict[str,
             open_p = _safe_float(row.get("f17"))
             high_p = _safe_float(row.get("f15"))
             low_p = _safe_float(row.get("f16"))
+            pb_raw = _safe_float(row.get("f23"))
+            pb_val = round(pb_raw, 2) if pb_raw > 0 else None
             is_suspended = price <= 0
             if price <= 0 and prev_close > 0:
                 price = prev_close
@@ -179,6 +185,7 @@ def fetch_eastmoney_quotes(codes: list[str], timeout: float = 10.0) -> dict[str,
                 float_mcap_yi=_safe_float(row.get("f21")) / 1e8,
                 total_mcap_yi=_safe_float(row.get("f20")) / 1e8,
                 trade_date="",
+                pb=pb_val,
                 is_suspended=is_suspended,
                 source="eastmoney",
             )

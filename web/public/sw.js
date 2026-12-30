@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'csn100a-v8';
+const CACHE_VERSION = 'csn100a-v9';
 const APP_SHELL = [
   './manifest.webmanifest',
   './icons/apple-touch-icon-180.png',

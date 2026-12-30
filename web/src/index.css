@@ -2537,6 +2537,59 @@ body {
   border-color: #0f766e;
 }
 
+/* Below-NAV (PB < 1) Badge & Composable Filter Pill */
+.pb-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+  background: rgba(129, 140, 248, 0.15);
+  color: #a5b4fc;
+  border: 1px solid rgba(129, 140, 248, 0.34);
+}
+
+[data-theme="light"] .pb-badge {
+  background: rgba(79, 70, 229, 0.1);
+  color: #4338ca;
+  border-color: rgba(79, 70, 229, 0.28);
+}
+
+.pill-btn.active-indigo {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+  border-color: #818cf8;
+}
+
+[data-theme="light"] .pill-btn.active-indigo {
+  background: rgba(79, 70, 229, 0.1);
+  color: #4338ca;
+  border-color: #4f46e5;
+}
+
+.chip-sep {
+  width: 1px;
+  height: 14px;
+  align-self: center;
+  flex-shrink: 0;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.pb-meta-low {
+  color: #a5b4fc;
+  font-weight: 700;
+}
+
+[data-theme="light"] .pb-meta-low {
+  color: #4338ca;
+}
+
 /* Dark-Cockpit Anomaly Alerts (10-Dimension Scientific Triage) */
 .anomaly-dot-pill {
   display: inline-flex;
