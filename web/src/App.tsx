@@ -154,6 +154,12 @@ export function App() {
       setRefreshing(true);
       setRefreshDone(false);
       if (refreshDoneTimerRef.current) window.clearTimeout(refreshDoneTimerRef.current);
+      if (userTriggered && 'serviceWorker' in navigator && import.meta.env.PROD) {
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => reg?.update())
+          .catch(() => {});
+      }
       try {
         const [summary, klines, constituents, audits] = await Promise.all([
           fetchJson<SummaryPayload>('./data/summary.json'),

@@ -1,7 +1,5 @@
-const CACHE_VERSION = 'csn100a-v7';
+const CACHE_VERSION = 'csn100a-v8';
 const APP_SHELL = [
-  './',
-  './index.html',
   './manifest.webmanifest',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
@@ -9,15 +7,21 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_VERSION)
+      .then((cache) => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
   );
 });
 
@@ -27,6 +31,26 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Network-first for HTML navigations so users always get the latest JS/CSS bundle immediately
+  const isNavigation =
+    request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('/index.html');
+  if (isNavigation) {
+    event.respondWith(
+      fetch(request.url, { cache: 'no-cache' })
+        .then((resp) => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE_VERSION).then((c) => c.put('./', copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match('./'))
+    );
+    return;
+  }
 
   // Network-first for daily updated JSON data so user always sees latest close data
   if (url.pathname.includes('/data/') && url.pathname.endsWith('.json')) {
@@ -44,7 +68,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app shell & hashed static assets
+  // Cache-first for Vite content-hashed immutable assets
+  if (url.pathname.includes('/assets/')) {
+    event.respondWith(
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((resp) => {
+            if (resp.ok) {
+              const copy = resp.clone();
+              caches.open(CACHE_VERSION).then((c) => c.put(request, copy));
+            }
+            return resp;
+          })
+      )
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for icons & manifest
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
@@ -60,3 +102,4 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
