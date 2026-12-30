@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, BarChart3, ChevronRight, Search, ShieldCheck, X } from 'lucide-react';
-import type { BondYields, ConstituentItem, SafetyLevel, SafetyOverview, SectorAttribution } from '../types';
+import type {
+  BondYields,
+  ConstituentItem,
+  OwnershipOverview,
+  OwnershipType,
+  SafetyLevel,
+  SafetyOverview,
+  SectorAttribution,
+} from '../types';
 import { dirClass, fmtNum, fmtSigned } from '../utils/format';
 
 interface ConstituentsPanelProps {
@@ -11,6 +19,7 @@ interface ConstituentsPanelProps {
   onInspectStock: (item: ConstituentItem) => void;
   bondYields?: BondYields;
   safetyOverview?: SafetyOverview;
+  ownershipOverview?: OwnershipOverview;
   compact?: boolean;
   onOpenFull?: (sector?: string) => void;
 }
@@ -25,6 +34,27 @@ type SortKey =
   | 'payout_ratio';
 type SortDir = 'desc' | 'asc';
 type SafetyFilter = 'ALL' | SafetyLevel | 'CRITICAL_ANOMALY';
+type OwnershipFilter = 'ALL' | OwnershipType;
+
+function OwnershipBadge({
+  type,
+  label,
+  controller,
+}: {
+  type?: OwnershipType;
+  label?: string;
+  controller?: string;
+}) {
+  if (!type || !label) return null;
+  return (
+    <span
+      className={`own-badge is-${type}`}
+      title={controller ? `实际控制人：${controller}` : undefined}
+    >
+      {label}
+    </span>
+  );
+}
 
 function SafetyBadge({ item }: { item: ConstituentItem }) {
   const level = item.safety_level;
@@ -60,11 +90,13 @@ export function ConstituentsPanel({
   onInspectStock,
   bondYields,
   safetyOverview,
+  ownershipOverview,
   compact = false,
   onOpenFull,
 }: ConstituentsPanelProps) {
   const [query, setQuery] = useState('');
   const [safetyFilter, setSafetyFilter] = useState<SafetyFilter>('ALL');
+  const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('point_contribution');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
@@ -86,6 +118,7 @@ export function ConstituentsPanel({
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
       if (!compact && selectedSector !== 'ALL' && item.sector !== selectedSector) return false;
+      if (!compact && ownershipFilter !== 'ALL' && item.ownership_type !== ownershipFilter) return false;
       if (!compact && safetyFilter !== 'ALL') {
         if (safetyFilter === 'CRITICAL_ANOMALY') {
           if ((item.critical_anomaly_count ?? 0) <= 0) return false;
@@ -98,7 +131,9 @@ export function ConstituentsPanel({
           item.code.includes(q) ||
           item.name.toLowerCase().includes(q) ||
           item.sub_segment.toLowerCase().includes(q) ||
-          item.csi_l2.toLowerCase().includes(q)
+          item.csi_l2.toLowerCase().includes(q) ||
+          (item.ownership_label ?? '').toLowerCase().includes(q) ||
+          (item.actual_controller ?? '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -114,10 +149,14 @@ export function ConstituentsPanel({
       const bv = b[sortBy] ?? -999;
       return (bv - av) * mult;
     });
-  }, [items, selectedSector, safetyFilter, query, sortBy, sortDir, compact]);
+  }, [items, selectedSector, ownershipFilter, safetyFilter, query, sortBy, sortDir, compact]);
 
   const displayed = compact ? filtered.slice(0, 6) : filtered;
-  const hasFilter = selectedSector !== 'ALL' || safetyFilter !== 'ALL' || query.trim().length > 0;
+  const hasFilter =
+    selectedSector !== 'ALL' ||
+    ownershipFilter !== 'ALL' ||
+    safetyFilter !== 'ALL' ||
+    query.trim().length > 0;
 
   const renderSortIcon = (key: SortKey) => {
     if (sortBy !== key) return null;
@@ -321,6 +360,68 @@ export function ConstituentsPanel({
               </div>
             )}
 
+            {/* Enterprise Ownership Quick-Filter Chips (央企 / 国企 / 民企 / 无实控) */}
+            {ownershipOverview && (
+              <div className="chip-scroll" id="ownership-filter-bar">
+                <button
+                  type="button"
+                  id="ownership-filter-all"
+                  className={`pill-btn ${ownershipFilter === 'ALL' ? 'active' : ''}`}
+                  onClick={() => setOwnershipFilter('ALL')}
+                >
+                  全部属性
+                </button>
+                {ownershipOverview.central_soe > 0 && (
+                  <button
+                    type="button"
+                    id="ownership-filter-central_soe"
+                    className={`pill-btn ${ownershipFilter === 'central_soe' ? 'active-gold' : ''}`}
+                    onClick={() =>
+                      setOwnershipFilter((f) => (f === 'central_soe' ? 'ALL' : 'central_soe'))
+                    }
+                  >
+                    央企 ({ownershipOverview.central_soe})
+                  </button>
+                )}
+                {ownershipOverview.local_soe > 0 && (
+                  <button
+                    type="button"
+                    id="ownership-filter-local_soe"
+                    className={`pill-btn ${ownershipFilter === 'local_soe' ? 'active' : ''}`}
+                    onClick={() =>
+                      setOwnershipFilter((f) => (f === 'local_soe' ? 'ALL' : 'local_soe'))
+                    }
+                  >
+                    国企 ({ownershipOverview.local_soe})
+                  </button>
+                )}
+                {ownershipOverview.private > 0 && (
+                  <button
+                    type="button"
+                    id="ownership-filter-private"
+                    className={`pill-btn ${ownershipFilter === 'private' ? 'active-teal' : ''}`}
+                    onClick={() =>
+                      setOwnershipFilter((f) => (f === 'private' ? 'ALL' : 'private'))
+                    }
+                  >
+                    民企 ({ownershipOverview.private})
+                  </button>
+                )}
+                {ownershipOverview.public > 0 && (
+                  <button
+                    type="button"
+                    id="ownership-filter-public"
+                    className={`pill-btn ${ownershipFilter === 'public' ? 'active' : ''}`}
+                    onClick={() =>
+                      setOwnershipFilter((f) => (f === 'public' ? 'ALL' : 'public'))
+                    }
+                  >
+                    无实控 ({ownershipOverview.public})
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="chip-scroll">
               <button
                 type="button"
@@ -356,6 +457,7 @@ export function ConstituentsPanel({
                 onClick={() => {
                   setQuery('');
                   setSafetyFilter('ALL');
+                  setOwnershipFilter('ALL');
                   onSelectSector('ALL');
                 }}
               >
@@ -454,7 +556,14 @@ export function ConstituentsPanel({
                           <SafetyBadge item={item} />
                         </span>
                         <span className="stock-sub num">
-                          {item.code} · {item.sector} {item.sub_segment}
+                          <OwnershipBadge
+                            type={item.ownership_type}
+                            label={item.ownership_label}
+                            controller={item.actual_controller}
+                          />
+                          <span>
+                            {item.code} · {item.sector} {item.sub_segment}
+                          </span>
                         </span>
                       </div>
                     </td>

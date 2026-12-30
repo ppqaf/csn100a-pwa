@@ -908,6 +908,7 @@ def run_full_pipeline(
 
     audits_by_code: dict[str, dict[str, Any]] = {}
     safety_counts = {"safe": 0, "warning": 0, "danger": 0, "with_anomaly": 0, "critical_anomaly": 0}
+    ownership_counts = {"central_soe": 0, "local_soe": 0, "private": 0, "public": 0}
 
     def _calc_ann_vol_60d(stock_code: str) -> float | None:
         recent_dates = ordered_dates[-61:]
@@ -954,7 +955,7 @@ def run_full_pipeline(
         else:
             sc["flat_count"] += 1
 
-        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + 10 anomaly dimensions + WACC + 30Y spread)
+        # Evaluate 2.查股排雷 (6 factors + 4 fraud flags + 10 anomaly dimensions + ownership + WACC + 30Y spread)
         c_with_sec = {**c, "sector_name": sectors_meta[sec]["name"]}
         audit_obj = evaluate_stock_safety(
             constituent=c_with_sec,
@@ -971,6 +972,8 @@ def run_full_pipeline(
             safety_counts["with_anomaly"] += 1
         if audit_obj["critical_anomaly_count"] > 0:
             safety_counts["critical_anomaly"] += 1
+        o_type = audit_obj["ownership_type"]
+        ownership_counts[o_type] = ownership_counts.get(o_type, 0) + 1
 
         constituents_export.append(
             {
@@ -984,6 +987,9 @@ def run_full_pipeline(
                 "limit_pct": c["limit_pct"],
                 "csi_l2": c["csi_l2"],
                 "is_s5_hub": bool(c["is_s5_hub"]),
+                "ownership_type": o_type,
+                "ownership_label": audit_obj["ownership_label"],
+                "actual_controller": audit_obj["actual_controller"],
                 "price": round(close_px, 2),
                 "prev_close": round(prev_px, 2),
                 "change_pct": round(chg_pct, 2),
@@ -1214,6 +1220,7 @@ def run_full_pipeline(
         "risk_audit": risk_audit,
         "bond_yields": bond_yields,
         "safety_overview": safety_counts,
+        "ownership_overview": ownership_counts,
         "divisor_ledger": [
             {
                 "effective_date": r.effective_date,
@@ -1257,6 +1264,7 @@ def run_full_pipeline(
         "total": len(constituents_export),
         "bond_yields": bond_yields,
         "safety_overview": safety_counts,
+        "ownership_overview": ownership_counts,
         "sectors": sector_list,
         "items": constituents_export,
     }
@@ -1266,6 +1274,7 @@ def run_full_pipeline(
         "updated_at": now_iso(),
         "bond_yields": bond_yields,
         "safety_overview": safety_counts,
+        "ownership_overview": ownership_counts,
         "items": audits_by_code,
     }
 

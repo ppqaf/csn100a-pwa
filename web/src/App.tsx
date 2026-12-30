@@ -35,7 +35,7 @@ interface ToastState {
   tone: 'default' | 'error';
 }
 
-const CACHE_KEY = 'csn100a_bundle_v3';
+const CACHE_KEY = 'csn100a_bundle_v4';
 const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const TAB_INDEX: Record<AppTabKey, number> = {
   market: 0,
@@ -367,6 +367,7 @@ export function App() {
                 onInspectStock={(item) => setInspectedCode(item.code)}
                 bondYields={summary.bond_yields ?? constituents.bond_yields}
                 safetyOverview={summary.safety_overview ?? constituents.safety_overview}
+                ownershipOverview={summary.ownership_overview ?? constituents.ownership_overview}
                 compact
                 onOpenFull={(sec) => {
                   if (sec) setSelectedSector(sec);
@@ -387,6 +388,7 @@ export function App() {
               onInspectStock={(item) => setInspectedCode(item.code)}
               bondYields={summary.bond_yields ?? constituents.bond_yields}
               safetyOverview={summary.safety_overview ?? constituents.safety_overview}
+              ownershipOverview={summary.ownership_overview ?? constituents.ownership_overview}
             />
           )}
 

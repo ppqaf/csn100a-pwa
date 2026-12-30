@@ -2469,6 +2469,74 @@ body {
   flex-wrap: wrap;
 }
 
+/* Enterprise Ownership Badges (央企 / 国企 / 民企 / 无实控) */
+.own-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+}
+
+.own-badge.is-central_soe {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.own-badge.is-local_soe {
+  background: rgba(56, 189, 248, 0.13);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.26);
+}
+
+.own-badge.is-private {
+  background: rgba(45, 212, 191, 0.12);
+  color: #2dd4bf;
+  border: 1px solid rgba(45, 212, 191, 0.25);
+}
+
+.own-badge.is-public {
+  background: rgba(148, 163, 184, 0.13);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+[data-theme="light"] .own-badge.is-central_soe {
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.24);
+}
+
+[data-theme="light"] .own-badge.is-local_soe {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.22);
+}
+
+[data-theme="light"] .own-badge.is-private {
+  background: rgba(13, 148, 136, 0.1);
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.22);
+}
+
+.pill-btn.active-teal {
+  background: rgba(45, 212, 191, 0.14);
+  color: #2dd4bf;
+  border-color: #2dd4bf;
+}
+
+[data-theme="light"] .pill-btn.active-teal {
+  background: rgba(13, 148, 136, 0.1);
+  color: #0f766e;
+  border-color: #0f766e;
+}
+
 /* Dark-Cockpit Anomaly Alerts (10-Dimension Scientific Triage) */
 .anomaly-dot-pill {
   display: inline-flex;

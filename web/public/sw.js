@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'csn100a-v6';
+const CACHE_VERSION = 'csn100a-v7';
 const APP_SHELL = [
   './',
   './index.html',

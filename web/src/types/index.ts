@@ -7,6 +7,7 @@ export type SubIndicatorKey = 'MACD' | 'RSI' | 'VOL' | 'ENE_DEV';
 export type AppTabKey = 'market' | 'constituents' | 'risk';
 export type SafetyLevel = 'safe' | 'warning' | 'danger';
 export type AnomalySeverity = 'critical' | 'warning' | 'info';
+export type OwnershipType = 'central_soe' | 'local_soe' | 'private' | 'public';
 
 export interface BondYields {
   cn10y: number;
@@ -21,6 +22,13 @@ export interface SafetyOverview {
   danger: number;
   with_anomaly?: number;
   critical_anomaly?: number;
+}
+
+export interface OwnershipOverview {
+  central_soe: number;
+  local_soe: number;
+  private: number;
+  public: number;
 }
 
 export interface TrackStats {
@@ -198,6 +206,7 @@ export interface SummaryPayload {
   risk_audit: RiskAudit;
   bond_yields?: BondYields;
   safety_overview?: SafetyOverview;
+  ownership_overview?: OwnershipOverview;
   divisor_ledger: DivisorLedgerEntry[];
 }
 
@@ -239,6 +248,9 @@ export interface ConstituentItem {
   limit_pct: number;
   csi_l2: string;
   is_s5_hub: boolean;
+  ownership_type?: OwnershipType;
+  ownership_label?: string;
+  actual_controller?: string;
   price: number;
   prev_close: number;
   change_pct: number;
@@ -268,6 +280,7 @@ export interface ConstituentsPayload {
   total: number;
   bond_yields?: BondYields;
   safety_overview?: SafetyOverview;
+  ownership_overview?: OwnershipOverview;
   sectors: SectorAttribution[];
   items: ConstituentItem[];
 }
@@ -314,6 +327,12 @@ export interface StockAuditDetail {
   code: string;
   report_label: string;
   source: string;
+  ownership_type?: OwnershipType;
+  ownership_label?: string;
+  actual_controller?: string;
+  controlling_shareholder?: string | null;
+  controller_ratio?: number | null;
+  ownership_summary?: string;
   score: number;
   raw_score: number;
   level: SafetyLevel;
@@ -351,5 +370,6 @@ export interface AuditsPayload {
   updated_at: string;
   bond_yields: BondYields;
   safety_overview: SafetyOverview;
+  ownership_overview?: OwnershipOverview;
   items: Record<string, StockAuditDetail>;
 }

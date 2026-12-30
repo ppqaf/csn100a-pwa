@@ -261,3 +261,25 @@ def test_utility_cash_cow_exempt_from_false_short_debt_cliff():
     assert all(a["id"] != "short_debt_cliff" for a in anoms)
 
 
+def test_classify_ownership_all_enterprise_types():
+    from engine.fundamentals import classify_ownership
+
+    assert classify_ownership("国务院国有资产监督管理委员会", "国网电力科学研究院有限公司")["type"] == "central_soe"
+    assert classify_ownership("中国移动通信集团有限公司", "中国移动香港(BVI)有限公司")["label"] == "央企"
+    assert classify_ownership("中国国家铁路集团有限公司")["type"] == "central_soe"
+    assert classify_ownership("招商局集团有限公司")["type"] == "central_soe"
+
+    local = classify_ownership("上海市国有资产监督管理委员会", "上海城建(集团)有限公司")
+    assert local["type"] == "local_soe" and local["label"] == "国企"
+    assert classify_ownership("佛山市顺德区国有资产监督管理局")["type"] == "local_soe"
+
+    priv = classify_ownership("王卫", "深圳明德控股发展有限公司")
+    assert priv["type"] == "private" and priv["label"] == "民企"
+    assert classify_ownership("Gerald G Wong")["type"] == "private"
+
+    pub = classify_ownership(None, "中兴新通讯有限公司")
+    assert pub["type"] == "public" and pub["label"] == "无实控"
+    assert "中兴新通讯有限公司" in pub["summary"]
+
+
+

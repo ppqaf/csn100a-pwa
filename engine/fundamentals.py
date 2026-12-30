@@ -236,6 +236,25 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
     inc_rows = _fetch_em_report(s, EM_F10_URL, "RPT_F10_FINANCE_GINCOME", flt_secu, 8, hsf10)
     cf_rows = _fetch_em_report(s, EM_F10_URL, "RPT_F10_FINANCE_GCASHFLOW", flt_secu, 8, hsf10)
     div_rows = _fetch_em_report(s, EM_WEB_URL, "RPT_SHAREBONUS_DET", flt_code, 8)
+    rel_rows = _fetch_em_report(
+        s, EM_F10_URL, "RPT_F10_EH_RELATION", flt_secu, 6, {**hsf10, "sortColumns": "END_DATE"}
+    )
+
+    actual_controller: str | None = None
+    controlling_shareholder: str | None = None
+    controller_ratio: float | None = None
+    for rr in rel_rows:
+        rel_type = str(rr.get("RELATED_RELATION") or "").strip()
+        h_name = str(rr.get("HOLDER_NAME") or "").strip()
+        if not h_name:
+            continue
+        if rel_type == "实际控制人" and actual_controller is None:
+            actual_controller = h_name
+            controller_ratio = _num(rr.get("HOLD_RATIO"))
+        elif rel_type == "控股股东" and controlling_shareholder is None:
+            controlling_shareholder = h_name
+            if controller_ratio is None:
+                controller_ratio = _num(rr.get("HOLD_RATIO"))
 
     is_full_f10 = len(bal_rows) > 0
     if not bal_rows:
@@ -517,10 +536,13 @@ def fetch_stock_f10_bundle(code: str) -> dict[str, Any]:
 
     return {
         "ok": True,
-        "schema_version": 2,
+        "schema_version": 3,
         "code": code,
         "source": "东财F10三大报表" if is_full_f10 else "东财财报中心",
         "report_label": _format_report_label(m0 or b0 or i0 or c0),
+        "actual_controller": actual_controller,
+        "controlling_shareholder": controlling_shareholder,
+        "controller_ratio": controller_ratio,
         "total_assets": total_assets,
         "total_liab": total_liab,
         "parent_equity": parent_equity,
@@ -581,7 +603,7 @@ def fetch_or_load_fundamentals(
     codes: list[str],
     force_refresh: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Load cached F10 fundamentals from SQLite (7-day TTL, schema v2) and fetch missing/stale stocks politely."""
+    """Load cached F10 fundamentals from SQLite (7-day TTL, schema v3) and fetch missing/stale stocks politely."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS stock_fundamentals (
@@ -607,7 +629,7 @@ def fetch_or_load_fundamentals(
             try:
                 ts = datetime.strptime(r["fetched_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
                 payload = json.loads(r["payload_json"])
-                if ts >= cutoff and payload.get("ok") and int(payload.get("schema_version", 1)) >= 2:
+                if ts >= cutoff and payload.get("ok") and int(payload.get("schema_version", 1)) >= 3:
                     cached[code] = payload
                     continue
             except Exception:
@@ -1277,6 +1299,11 @@ def evaluate_stock_safety(
         spread_label = "偏成长低息"
 
     business = resolve_business_logic(constituent, business_profiles)
+    ownership = classify_ownership(
+        actual_controller=fin.get("actual_controller") if ok_fin else None,
+        controlling_shareholder=fin.get("controlling_shareholder") if ok_fin else None,
+        controller_ratio=fin.get("controller_ratio") if ok_fin else None,
+    )
 
     anomalies = detect_stock_anomalies(
         constituent=constituent,
@@ -1293,6 +1320,12 @@ def evaluate_stock_safety(
         "code": code,
         "report_label": fin.get("report_label", "基期核验") if ok_fin else "基期核验",
         "source": fin.get("source", "静态基期") if ok_fin else "静态基期",
+        "ownership_type": ownership["type"],
+        "ownership_label": ownership["label"],
+        "actual_controller": ownership["actual_controller"],
+        "controlling_shareholder": ownership["controlling_shareholder"],
+        "controller_ratio": ownership["controller_ratio"],
+        "ownership_summary": ownership["summary"],
         "score": final_score,
         "raw_score": raw_score,
         "level": level,  # "safe" | "warning" | "danger"
@@ -1323,6 +1356,138 @@ def evaluate_stock_safety(
         "frauds": frauds,
         "business": business,
         "f10_url": build_f10_url(code),
+    }
+
+
+_CENTRAL_SOE_KEYWORDS: tuple[str, ...] = (
+    "国务院国有资产监督管理委员会",
+    "国务院国资委",
+    "国务院",
+    "中华人民共和国财政部",
+    "财政部",
+    "中央汇金",
+    "中国国新",
+    "中国诚通",
+    "中国科学院",
+    "中国工程院",
+    "教育部",
+    "国家国防科技工业局",
+    # Direct central-SOE parent groups when Eastmoney lists the group itself as actual controller
+    "中国机械工业集团",
+    "招商局集团",
+    "中国国家铁路集团",
+    "中国东方航空集团",
+    "中国移动通信集团",
+    "中国信息通信科技集团",
+    "中国电信集团",
+    "中国联合网络通信集团",
+    "中国建筑集团",
+    "中国铁路工程集团",
+    "中国铁建",
+    "中国电力建设集团",
+    "中国能源建设集团",
+    "中国化学工程集团",
+    "中国远洋海运集团",
+    "中国中车集团",
+    "中国长江三峡集团",
+    "国家开发投资集团",
+    "国家电网",
+    "中国南方电网",
+    "中国电气装备集团",
+    "新兴际华集团",
+    "中国保利集团",
+    "中国电子信息产业集团",
+    "中国航天",
+    "中国核工业",
+    "中国广核",
+    "国家能源投资集团",
+    "中国华能",
+    "中国华电",
+    "中国大唐",
+    "国家电力投资集团",
+    "中国石油",
+    "中国石化",
+    "中国海洋石油",
+    "中国航空",
+    "中国兵器",
+    "中国船舶",
+    "中国邮政",
+    "中信集团",
+    "光大集团",
+)
+
+_LOCAL_SOE_KEYWORDS: tuple[str, ...] = (
+    "国有资产监督管理",
+    "国资委",
+    "国资局",
+    "国有资产管理",
+    "人民政府",
+    "财政厅",
+    "财政局",
+    "省政府",
+    "市政府",
+    "区政府",
+    "管委会",
+)
+
+
+def classify_ownership(
+    actual_controller: str | None,
+    controlling_shareholder: str | None = None,
+    controller_ratio: float | None = None,
+) -> dict[str, Any]:
+    """Classify A-share actual controller into 央企 / 国企 / 民企 / 无实控 with transparent attribution."""
+    ctrl = (actual_controller or "").strip()
+    holder = (controlling_shareholder or "").strip()
+    ratio = round(controller_ratio, 2) if controller_ratio is not None else None
+
+    if not ctrl or ctrl in ("无", "无实际控制人", "--", "-"):
+        summary = (
+            f"无实际控制人（第一大/控股股东：{holder}）"
+            if holder
+            else "无实际控制人（股权结构均衡分散）"
+        )
+        return {
+            "type": "public",
+            "label": "无实控",
+            "actual_controller": "无实际控制人",
+            "controlling_shareholder": holder or None,
+            "controller_ratio": ratio,
+            "summary": summary,
+        }
+
+    if any(kw in ctrl for kw in _CENTRAL_SOE_KEYWORDS):
+        summary = f"{ctrl}" + (f"（控股股东：{holder}）" if holder and holder != ctrl else "")
+        return {
+            "type": "central_soe",
+            "label": "央企",
+            "actual_controller": ctrl,
+            "controlling_shareholder": holder or None,
+            "controller_ratio": ratio,
+            "summary": summary,
+        }
+
+    if any(kw in ctrl for kw in _LOCAL_SOE_KEYWORDS):
+        summary = f"{ctrl}" + (f"（控股股东：{holder}）" if holder and holder != ctrl else "")
+        return {
+            "type": "local_soe",
+            "label": "国企",
+            "actual_controller": ctrl,
+            "controlling_shareholder": holder or None,
+            "controller_ratio": ratio,
+            "summary": summary,
+        }
+
+    summary = f"自然人/民营实控：{ctrl}" + (
+        f"（控股股东：{holder}）" if holder and holder != ctrl else ""
+    )
+    return {
+        "type": "private",
+        "label": "民企",
+        "actual_controller": ctrl,
+        "controlling_shareholder": holder or None,
+        "controller_ratio": ratio,
+        "summary": summary,
     }
 
 

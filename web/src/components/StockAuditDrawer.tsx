@@ -321,6 +321,13 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
               <div className="audit-title-line">
                 <h2 id="audit-drawer-title">{renderedStock.name}</h2>
                 <span className="brand-code num">{renderedStock.code}</span>
+                {(renderedAudit?.ownership_type ?? renderedStock.ownership_type) && (
+                  <span
+                    className={`own-badge is-${renderedAudit?.ownership_type ?? renderedStock.ownership_type}`}
+                  >
+                    {renderedAudit?.ownership_label ?? renderedStock.ownership_label}
+                  </span>
+                )}
                 <span className="board-tag">
                   {renderedStock.sector} {renderedStock.sub_segment}
                 </span>
@@ -701,6 +708,12 @@ export function StockAuditDrawer({ stock, audit, onClose }: StockAuditDrawerProp
                   </span>
                 </div>
                 <div className="biz-card">
+                  {renderedAudit.ownership_summary && (
+                    <div className="biz-row" id="audit-ownership-row">
+                      <span className="biz-tag">实际控制</span>
+                      <p>{renderedAudit.ownership_summary}</p>
+                    </div>
+                  )}
                   <div className="biz-row">
                     <span className="biz-tag">需求驱动</span>
                     <p>{renderedAudit.business.demand}</p>
